@@ -51,3 +51,11 @@ def test_output_path_cannot_escape_repository(tmp_path):
     config = load_config(repo, overrides={"paths": {"cache": "../outside"}})
     with pytest.raises(ConfigError, match="escapes repository"):
         config.output_path("cache")
+
+
+def test_close_keyword_must_be_a_github_closing_keyword(tmp_path):
+    repo = init_repo(tmp_path)
+    with pytest.raises(ConfigError, match="close_keyword"):
+        load_config(repo, overrides={"pr_policy": {"close_keyword": "Implements"}})
+    accepted = load_config(repo, overrides={"pr_policy": {"close_keyword": "Resolves"}})
+    assert accepted.data["pr_policy"]["close_keyword"] == "Resolves"

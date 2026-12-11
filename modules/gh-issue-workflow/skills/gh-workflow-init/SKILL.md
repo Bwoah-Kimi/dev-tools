@@ -41,7 +41,7 @@ Do not impose another repository's build system, model selection, or specificati
 
 ## 3. Preview the repository profile
 
-Build a JSON answers document containing only confirmed settings. Include `required_documents` and `constraints` for `project-context.md`; these keys are consumed as context and are not written as unknown config keys.
+Build a JSON answers document containing only confirmed settings. Config keys are limited to `version`, `issue_types`, `templates`, `fields`, `spec_policy`, `validation`, `agents`, `paths`, and `pr_policy`; any other key is rejected before anything is written. Put `required_documents` and `constraints` in the answers for `project-context.md`. Record protected areas, compatibility requirements, and required PR evidence as `constraints` entries. `pr_policy.close_keyword` must be a GitHub closing keyword (for example `Fixes` or `Resolves`).
 
 Preview the target paths without writing:
 
@@ -59,7 +59,7 @@ After explicit approval, write the profile:
 python3 .agents/skills/gh-workflow-init/scripts/gh_workflow_profile.py --repo . --answers /path/to/confirmed-answers.json --confirmed
 ```
 
-If a profile already exists, first show the current-versus-proposed diff, obtain approval for that exact change set, then add `--reviewed-change-set`.
+If a profile already exists, first show the current-versus-proposed diff, obtain approval for that exact change set, then add `--reviewed-change-set`. Re-init merges: config settings overlay the existing config, and new `required_documents`/`constraints` are appended to the existing context. Remove confirmed entries explicitly with `remove_documents` or `remove_constraints`; nothing is dropped implicitly.
 
 Templates:
 

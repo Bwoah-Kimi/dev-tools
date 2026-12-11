@@ -65,6 +65,30 @@ _ALLOWED_KEYS = {
     "version", "issue_types", "templates", "fields", "spec_policy",
     "validation", "agents", "paths", "pr_policy",
 }
+SPEC_MODES = {"openspec", "optional", "none"}
+# GitHub only links a PR to an issue for these closing keywords.
+CLOSE_KEYWORDS = {
+    "close", "closes", "closed", "fix", "fixes", "fixed", "resolve", "resolves", "resolved",
+}
+
+
+def validate_config_data(data: dict[str, Any], *, source: str = "config") -> None:
+    """Reject configuration every workflow tool would otherwise mishandle."""
+    unknown = set(data) - _ALLOWED_KEYS
+    if unknown:
+        raise ConfigError(f"Unknown config keys in {source}: {', '.join(sorted(unknown))}")
+    if data.get("version") != 1:
+        raise ConfigError(f"Unsupported config version: {data.get('version')!r}")
+    spec_policy = data.get("spec_policy")
+    if not isinstance(spec_policy, dict) or spec_policy.get("mode") not in SPEC_MODES:
+        raise ConfigError("spec_policy.mode must be openspec, optional, or none")
+    pr_policy = data.get("pr_policy")
+    keyword = pr_policy.get("close_keyword") if isinstance(pr_policy, dict) else None
+    if not isinstance(keyword, str) or keyword.lower() not in CLOSE_KEYWORDS:
+        raise ConfigError(
+            "pr_policy.close_keyword must be a GitHub closing keyword "
+            f"({', '.join(sorted(CLOSE_KEYWORDS))}); got {keyword!r}"
+        )
 
 
 def discover_repo_root(start: Path) -> Path:
@@ -133,9 +157,6 @@ def _read_profile(path: Path) -> dict[str, Any]:
         raise ConfigError(f"Unable to load config {path}: {exc}") from exc
     if not isinstance(payload, dict):
         raise ConfigError(f"Config must be a JSON object: {path}")
-    unknown = set(payload) - _ALLOWED_KEYS
-    if unknown:
-        raise ConfigError(f"Unknown config keys in {path}: {', '.join(sorted(unknown))}")
     return payload
 
 
@@ -151,8 +172,5 @@ def load_config(
     merged = _merge(DEFAULT_CONFIG, profile)
     if overrides:
         merged = _merge(merged, overrides)
-    if merged["spec_policy"]["mode"] not in {"openspec", "optional", "none"}:
-        raise ConfigError("spec_policy.mode must be openspec, optional, or none")
-    if merged.get("version") != 1:
-        raise ConfigError(f"Unsupported config version: {merged.get('version')!r}")
+    validate_config_data(merged, source=str(path))
     return WorkflowConfig(repo_root=root, data=merged)
