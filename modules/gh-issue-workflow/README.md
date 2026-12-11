@@ -42,18 +42,30 @@ Every filesystem command supports `--dry-run`.
 creates `.claude/skills` and `.codex/skills` links (symlinks on POSIX,
 directory junctions on Windows) to the shared `.agents/skills` tree. It never
 creates `config.json`, `project-context.md`, or GitHub templates, never pushes,
-and never creates remote data. If a link cannot be created it stops with
-remediation instructions instead of leaving divergent copies.
+and never creates remote data. Every precondition is checked before the first
+write: an existing non-link `.claude/skills` or `.codex/skills`, or an existing
+file that differs from a managed one (for example a customized
+`.claude/agents/gh-implementer.md`), stops the install with nothing changed. The
+manifest is recorded before linking, so a link failure can be fixed and the
+install rerun. Bytecode (`__pycache__`, `*.pyc`) is never installed.
 
 `init` is deliberately agent-led. Repository discovery, conflict resolution,
 and policy confirmation need judgment; the `gh-workflow-init` skill performs
 read-only discovery, confirms every decision, and previews all writes before
-applying them.
+applying them. Init rejects unknown config keys and non-closing PR keywords
+before writing, and re-init merges `project-context.md` (entries are removed
+only through `remove_documents` / `remove_constraints`).
 
 `update` refuses to overwrite a managed file that changed locally since the
-last install (hash manifest) and never touches repository-owned files:
-`config.json`, `project-context.md`, GitHub templates, and unrelated local
-skills and agents.
+last install and never touches repository-owned files: `config.json`,
+`project-context.md`, GitHub templates, and unrelated local skills and agents.
+Manifest hashes normalize line endings, so a clone with different `autocrlf`
+settings is not reported as locally modified. Managed files dropped by a newer
+module version are removed.
+
+`doctor` runs every check against the `--repo` target, including `gh` calls with
+`--github`. A repository with no issues yet is reported in `notes` rather than
+as a failure, because the native sub-issue API needs an existing issue to probe.
 
 ## Repository profile
 
@@ -80,9 +92,11 @@ rendering, and execution cannot silently disagree.
 
 ## Daily workflow
 
-1. `gh-plan-to-issues` — author and structurally validate a bundle, render a
-   dry-run preview, obtain independent bundle review, then record the approved
-   hash and policy:
+1. `gh-plan-to-issues` — author a bundle and validate it with
+   `gh_validate_bundle.py`, which reads `spec_policy` mode and roots from the
+   repository profile (`--spec-mode` / `--spec-root` only override it). Then
+   render a dry-run preview, obtain independent bundle review, and record the
+   approved hash and policy:
 
    ```bash
    python3 .agents/skills/_shared/approval.py write \
@@ -119,9 +133,12 @@ The suite covers both fixture profiles end to end — a repository without
 OpenSpec and one with strict OpenSpec — through install, confirmed init, local
 doctor, plan validation, dry-run rendering, approval, mock synchronization,
 queue readiness, and PR rendering. All GitHub interaction runs against the
-fake `gh` in `tests/fixtures/`; no test contacts a real repository. Live
-GitHub integration tests are not part of this suite and require an explicitly
-named disposable repository.
+fake `gh` in `tests/fixtures/`, selected through the test-only
+`GH_WORKFLOW_TEST_GH_COMMAND` environment variable (a JSON array such as
+`["python", "tests/fixtures/gh_fake.py"]`); no test contacts a real repository.
+Outside tests, the real `gh` is used — on Windows only `gh.exe`, never a
+`.cmd`/`.bat` wrapper. Live GitHub integration tests are not part of this suite
+and require an explicitly named disposable repository.
 
 ## Uninstall
 
