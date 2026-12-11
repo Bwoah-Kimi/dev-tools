@@ -1,8 +1,55 @@
+import copy
 import json
+import subprocess
 
 import pytest
-from gh_context import resolve_context
+from gh_context import resolve_cli_context, resolve_context
 from gh_issues import GitHubIssueError, extract_issue_url
+from workflow_config import DEFAULT_CONFIG
+
+
+def _fake_repo_view(repo):
+    name = repo or "o/r"
+    owner, short = name.split("/", 1)
+    return {"nameWithOwner": name, "name": short, "owner": {"login": owner},
+            "url": f"https://github.com/{name}"}
+
+
+def test_explicit_repo_resolves_outside_a_git_checkout(tmp_path, monkeypatch):
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    monkeypatch.chdir(outside)
+    monkeypatch.setattr("gh_context._repo_view", _fake_repo_view)
+    context = resolve_context(repo="o/r")
+    assert context.repo == "o/r"
+    assert context.repo_root == ""
+    assert not any(outside.rglob("*"))
+
+
+def test_cli_context_uses_the_configured_cache_path(tmp_path, monkeypatch):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    subprocess.run(["git", "init", str(repo)], check=True, capture_output=True)
+    config = copy.deepcopy(DEFAULT_CONFIG)
+    config["paths"]["cache"] = "build/gh-cache"
+    path = repo / ".agents" / "gh-issue-workflow" / "config.json"
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps(config), encoding="utf-8")
+    monkeypatch.chdir(repo)
+    monkeypatch.setattr("gh_context._repo_view", _fake_repo_view)
+    context = resolve_cli_context("o/r")
+    assert context.repo == "o/r"
+    assert (repo / "build" / "gh-cache" / "context.json").is_file()
+    assert not (repo / "out").exists()
+
+
+def test_cli_context_works_outside_a_git_checkout(tmp_path, monkeypatch):
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    monkeypatch.chdir(outside)
+    monkeypatch.setattr("gh_context._repo_view", _fake_repo_view)
+    assert resolve_cli_context("o/r").repo == "o/r"
+    assert not any(outside.rglob("*"))
 
 
 def test_cache_cannot_override_current_repo(tmp_path, monkeypatch):

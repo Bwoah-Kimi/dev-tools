@@ -11,10 +11,11 @@ from typing import Any
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "_shared"))
 
 from gh_cli import GhCliError  # noqa: E402
-from gh_context import resolve_context  # noqa: E402
+from gh_context import resolve_cli_context  # noqa: E402
 from gh_graphql import run_graphql  # noqa: E402
 from paths import SETUP_HINT  # noqa: E402
 from validation import optional_int, optional_str, require_dict, require_str  # noqa: E402
+from workflow_config import ConfigError  # noqa: E402
 
 
 class EnsureClosedError(RuntimeError):
@@ -198,8 +199,8 @@ def main() -> int:
     parser = build_parser()
     args = parser.parse_args()
     try:
-        context = resolve_context(repo=args.repo)
-    except GhCliError as exc:
+        context = resolve_cli_context(args.repo)
+    except (GhCliError, ConfigError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         print(SETUP_HINT, file=sys.stderr)
         return 1

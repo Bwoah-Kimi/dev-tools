@@ -20,7 +20,9 @@ def main() -> int:
     module = Path(os.environ["GH_WORKFLOW_MODULE"])
     env = os.environ.copy()
     env["GH_WORKFLOW_MODULE"] = str(module)
-    env["GH_WORKFLOW_GH"] = f"{sys.executable} {module / 'tests/fixtures/gh_fake.py'}"
+    env["GH_WORKFLOW_TEST_GH_COMMAND"] = json.dumps(
+        [sys.executable, str(module / "tests/fixtures/gh_fake.py")]
+    )
     env["GH_FAKE_ALLOW_MUTATIONS"] = "1"
     env["GH_FAKE_STATE"] = str(repo.parent / "github-state.json")
     env["GH_FAKE_LOG"] = str(repo.parent / "gh-calls.jsonl")

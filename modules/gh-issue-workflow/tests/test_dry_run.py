@@ -33,7 +33,7 @@ def install_fake_gh(repo: Path) -> tuple[dict[str, str], Path]:
     env = os.environ.copy()
     env["PATH"] = str(bin_dir) + os.pathsep + env["PATH"]
     env["GH_FAKE_LOG"] = str(log)
-    env["GH_WORKFLOW_GH"] = f"{sys.executable} {bin_dir / 'gh_fake.py'}"
+    env["GH_WORKFLOW_TEST_GH_COMMAND"] = json.dumps([sys.executable, str(bin_dir / "gh_fake.py")])
     return env, log
 
 

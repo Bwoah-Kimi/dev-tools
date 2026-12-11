@@ -3,14 +3,44 @@ from __future__ import annotations
 
 import json
 import os
-import shlex
 import shutil
 import subprocess
-from typing import Any
+from pathlib import Path
+from typing import Any, Callable
+
+# Test-only hook: a JSON array (for example ["python", "/path/gh_fake.py"]) that
+# replaces the `gh` executable so subprocess-based tests can use a fake GitHub CLI.
+TEST_COMMAND_ENV = "GH_WORKFLOW_TEST_GH_COMMAND"
 
 
 class GhCliError(RuntimeError):
     pass
+
+
+def _resolve_executable(
+    name: str,
+    *,
+    platform: str = os.name,
+    which: Callable[[str], str | None] = shutil.which,
+) -> str:
+    # On Windows accept only a real .exe: .cmd/.bat wrappers run through cmd.exe,
+    # which reinterprets arguments such as "<!-- CHANGE_ID:... -->" as redirections.
+    if platform != "nt" or Path(name).suffix:
+        return name
+    return which(f"{name}.exe") or name
+
+
+def _command(args: list[str]) -> list[str]:
+    override = os.environ.get(TEST_COMMAND_ENV)
+    if override and args[0] == "gh":
+        try:
+            prefix = json.loads(override)
+        except json.JSONDecodeError as exc:
+            raise GhCliError(f"{TEST_COMMAND_ENV} must be a JSON array of strings") from exc
+        if not isinstance(prefix, list) or not prefix or not all(isinstance(part, str) for part in prefix):
+            raise GhCliError(f"{TEST_COMMAND_ENV} must be a JSON array of strings")
+        return [*prefix, *args[1:]]
+    return [_resolve_executable(args[0]), *args[1:]]
 
 
 def run(
@@ -20,19 +50,16 @@ def run(
     input_text: str | None = None,
     cwd: str | os.PathLike | None = None,
 ) -> Any:
-    override = os.environ.get("GH_WORKFLOW_GH")
-    if override and args[0] == "gh":
-        command = [*shlex.split(override, posix=os.name != "nt"), *args[1:]]
-    else:
-        executable = shutil.which(args[0])
-        command = [executable or args[0], *args[1:]]
-    proc = subprocess.run(
-        command,
-        text=True,
-        input=input_text,
-        capture_output=True,
-        cwd=cwd,
-    )
+    try:
+        proc = subprocess.run(
+            _command(args),
+            text=True,
+            input=input_text,
+            capture_output=True,
+            cwd=cwd,
+        )
+    except FileNotFoundError as exc:
+        raise GhCliError(f"Executable not found: {args[0]}. Install it and make sure it is on PATH.") from exc
     if proc.returncode != 0:
         raise GhCliError(
             "Command failed "

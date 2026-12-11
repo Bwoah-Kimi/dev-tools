@@ -8,7 +8,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from gh_cli import GhCliError, run
-from workflow_config import discover_repo_root
+from workflow_config import ConfigError, discover_repo_root, load_config
 
 DEFAULT_CONTEXT_PATH = Path("out/gh-skills/context.json")
 
@@ -88,9 +88,10 @@ def resolve_context(
     context_path: Path | None = None,
     write_cache: bool = True,
 ) -> GhContext:
-    root = (repo_root or discover_repo_root(Path.cwd())).resolve()
-    cache_path = context_path or root / DEFAULT_CONTEXT_PATH
-    cached = _load_context(cache_path)
+    root = repo_root.resolve() if repo_root else _optional_repo_root()
+    # Outside a checkout an explicit --repo still resolves; there is just nowhere to cache.
+    cache_path = context_path or (root / DEFAULT_CONTEXT_PATH if root else None)
+    cached = _load_context(cache_path) if cache_path else None
     effective_repo = repo.strip() if isinstance(repo, str) and repo.strip() else ""
 
     payload = _repo_view(effective_repo or None)
@@ -117,10 +118,35 @@ def resolve_context(
         repo_owner=repo_owner,
         repo_name=repo_name,
         host=host,
-        repo_root=str(root),
+        repo_root=str(root) if root else "",
     )
     if cached == context:
         return cached
-    if write_cache:
+    if write_cache and cache_path:
         _write_context(cache_path, context)
     return context
+
+
+def _optional_repo_root() -> Path | None:
+    try:
+        return discover_repo_root(Path.cwd())
+    except ConfigError:
+        return None
+
+
+def resolve_cli_context(repo: str | None, *, write_cache: bool = True) -> GhContext:
+    """Resolve context for workflow CLIs, honoring the repository's configured cache path.
+
+    Inside a checkout the repository profile decides where context is cached (and an
+    invalid profile raises ConfigError). Outside a checkout an explicit repo still works.
+    """
+    root = _optional_repo_root()
+    if root is None:
+        return resolve_context(repo=repo, write_cache=False)
+    config = load_config(root)
+    return resolve_context(
+        repo=repo,
+        repo_root=config.repo_root,
+        context_path=config.output_path("cache") / "context.json",
+        write_cache=write_cache,
+    )
