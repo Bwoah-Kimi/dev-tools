@@ -31,13 +31,13 @@ Do not pre-author exact requirement deltas in the issue. Expected spec paths are
 
 ## Validate, render, review, and approve
 
-1. Validate with the configured policy:
+1. Validate against the repository profile (run from the repository root):
 
    ```bash
-   python3 .agents/skills/gh-plan-to-issues/scripts/gh_validate_bundle.py --bundle /path/to/bundle.json --spec-mode <configured-mode>
+   python3 .agents/skills/gh-plan-to-issues/scripts/gh_validate_bundle.py --bundle /path/to/bundle.json
    ```
 
-   Add `--spec-root <path>` for every configured root when using `optional` with restricted roots.
+   The validator reads `spec_policy.mode` and `spec_policy.roots` from `config.json`. `--spec-mode` and `--spec-root` override them only for a deliberate one-off check; outside a repository `--spec-mode` is required.
 
 2. Run read-only preflight and stop on `BLOCKED`.
 3. Render without local or remote side effects:

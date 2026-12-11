@@ -70,8 +70,10 @@ def _write_bundle(tmp_path: Path, payload: dict[str, Any]) -> Path:
 
 
 def _validate(path: Path) -> subprocess.CompletedProcess[str]:
+    # These cases exercise the OpenSpec policy explicitly; repository-profile
+    # resolution is covered by test_validator_config.py.
     return subprocess.run(
-        [sys.executable, str(VALIDATOR), "--bundle", str(path)],
+        [sys.executable, str(VALIDATOR), "--bundle", str(path), "--spec-mode", "openspec"],
         cwd=MODULE,
         text=True,
         capture_output=True,

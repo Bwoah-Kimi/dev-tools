@@ -15,6 +15,7 @@ from issue_bundle import (
     load_issue_bundle,
 )
 from spec_policy import validate_spec_path
+from workflow_config import ConfigError, discover_repo_root, load_config
 
 _PLACEHOLDER_PATTERNS = [
     re.compile(r"\bTODO\b", re.IGNORECASE),
@@ -65,20 +66,49 @@ def _check_required_list(
             )
 
 
+def _resolve_policy(args: argparse.Namespace) -> tuple[str, list[str]]:
+    """Use the repository profile, with CLI flags as explicit overrides."""
+    try:
+        discover_repo_root(Path.cwd())
+    except ConfigError:
+        if args.spec_mode is None:
+            raise ConfigError(
+                "Not inside a Git repository with a workflow profile; pass --spec-mode explicitly."
+            ) from None
+        return args.spec_mode, list(args.spec_root)
+    overrides: dict = {}
+    if args.spec_mode:
+        overrides["spec_policy"] = {"mode": args.spec_mode}
+    if args.spec_root:
+        overrides.setdefault("spec_policy", {})["roots"] = list(args.spec_root)
+    config = load_config(Path.cwd(), overrides, config_path=args.config)
+    return config.spec_mode, config.spec_roots
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(
         description="Validate a gh-plan-to-issues JSON bundle before syncing."
     )
     parser.add_argument("--bundle", required=True, type=Path, help="Path to bundle.json")
     parser.add_argument(
-        "--spec-mode", choices=("openspec", "optional", "none"), default="openspec"
+        "--spec-mode",
+        choices=("openspec", "optional", "none"),
+        default=None,
+        help="Override the repository's configured specification policy.",
     )
-    parser.add_argument("--spec-root", action="append", default=[])
+    parser.add_argument(
+        "--spec-root",
+        action="append",
+        default=[],
+        help="Override the configured specification roots (repeatable).",
+    )
+    parser.add_argument("--config", type=Path, default=None, help="Repository workflow config.")
     args = parser.parse_args()
 
     try:
+        args.spec_mode, args.spec_root = _resolve_policy(args)
         parent, items, _ = load_issue_bundle(args.bundle, spec_mode=args.spec_mode)
-    except IssueBundleError as exc:
+    except (ConfigError, IssueBundleError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
 
