@@ -15,9 +15,11 @@ from workflow_config import ConfigError, discover_repo_root, load_config
 GhRunner = Callable[..., Any]
 
 
-def _default_gh_runner(args: list[str], input_text: str | None = None) -> Any:
+def _default_gh_runner(
+    args: list[str], input_text: str | None = None, cwd: Path | None = None
+) -> Any:
     expect_json = "--json" in args or (args[:2] == ["gh", "api"])
-    return run(args, expect_json=expect_json, input_text=input_text)
+    return run(args, expect_json=expect_json, input_text=input_text, cwd=cwd)
 
 
 def _check_links(root: Path, findings: list[str]) -> None:
@@ -38,7 +40,11 @@ def _check_validation(config, findings: list[str]) -> None:
             findings.append(f"validation.{group} must be a list")
             continue
         for command in values:
-            if not isinstance(command, str) or not shlex.split(command):
+            try:
+                valid = isinstance(command, str) and bool(shlex.split(command))
+            except ValueError:
+                valid = False
+            if not valid:
                 findings.append(f"validation.{group} contains an empty or invalid command: {command!r}")
 
 
@@ -56,15 +62,27 @@ def _check_project_context(root: Path, findings: list[str]) -> None:
             findings.append(f"project context reference missing: {link}")
 
 
-def _github_checks(config, repo: str | None, gh_runner: GhRunner, findings: list[str]) -> None:
+def _github_checks(
+    config,
+    root: Path,
+    repo: str | None,
+    gh_runner: GhRunner,
+    findings: list[str],
+    notes: list[str],
+) -> None:
+    # Run every gh call inside the target repository: without an explicit repo, `gh`
+    # resolves the repository from its working directory, not from `root`.
+    def gh(args: list[str], input_text: str | None = None) -> Any:
+        return gh_runner(args, input_text=input_text, cwd=root)
+
     try:
-        gh_runner(["gh", "--version"])
-        gh_runner(["gh", "auth", "status"])
+        gh(["gh", "--version"])
+        gh(["gh", "auth", "status"])
     except Exception as exc:
         findings.append(f"gh auth or CLI check failed: {exc}")
         return
     try:
-        payload = gh_runner([
+        payload = gh([
             "gh", "repo", "view", *([repo] if repo else []),
             "--json", "name,nameWithOwner,owner,url",
         ])
@@ -84,7 +102,7 @@ def _github_checks(config, repo: str | None, gh_runner: GhRunner, findings: list
     """.strip()
     try:
         owner, name = resolved.split("/", 1)
-        payload = gh_runner(
+        payload = gh(
             ["gh", "api", "graphql", "--input", "-"],
             input_text=json.dumps({"query": query, "variables": {"owner": owner, "name": name}}),
         )
@@ -96,13 +114,21 @@ def _github_checks(config, repo: str | None, gh_runner: GhRunner, findings: list
     except Exception as exc:
         findings.append(f"GitHub Issue Type probe failed: {exc}")
     try:
-        issues = gh_runner(["gh", "api", f"repos/{resolved}/issues?per_page=1"])
-        if isinstance(issues, list) and issues and isinstance(issues[0], dict):
-            number = issues[0].get("number")
-            if isinstance(number, int):
-                gh_runner(["gh", "api", f"repos/{resolved}/issues/{number}/sub_issues"])
+        # The REST issues list also returns pull requests; only a real issue can probe
+        # the sub-issue API.
+        entries = gh(["gh", "api", f"repos/{resolved}/issues?state=all&per_page=30"])
+        number = next(
+            (
+                entry.get("number") for entry in (entries if isinstance(entries, list) else [])
+                if isinstance(entry, dict) and "pull_request" not in entry
+                and isinstance(entry.get("number"), int)
+            ),
+            None,
+        )
+        if number is None:
+            notes.append("native sub-issue API not probed: the repository has no issues yet")
         else:
-            findings.append("native sub-issue probe needs an existing issue in the repository")
+            gh(["gh", "api", f"repos/{resolved}/issues/{number}/sub_issues"])
     except Exception as exc:
         findings.append(f"native sub-issue API probe failed: {exc}")
 
@@ -114,10 +140,11 @@ def run_doctor(
     repo: str | None = None,
 ) -> dict:
     findings: list[str] = []
+    notes: list[str] = []
     try:
         root = discover_repo_root(repo_root)
     except ConfigError as exc:
-        return {"ok": False, "findings": [str(exc)]}
+        return {"ok": False, "findings": [str(exc)], "notes": notes}
     config_path = root / ".agents" / "gh-issue-workflow" / "config.json"
     if not config_path.is_file():
         findings.append("missing config.json; run gh-workflow-init")
@@ -125,7 +152,7 @@ def run_doctor(
         config = load_config(root, config_path=config_path)
     except (ConfigError, OSError, json.JSONDecodeError) as exc:
         findings.append(f"invalid configuration: {exc}")
-        return {"ok": False, "findings": findings}
+        return {"ok": False, "findings": findings, "notes": notes}
 
     for role in ("parent", "work"):
         path = config.template_path(role)
@@ -152,5 +179,5 @@ def run_doctor(
     _check_project_context(root, findings)
     _check_links(root, findings)
     if github:
-        _github_checks(config, repo, gh_runner or _default_gh_runner, findings)
-    return {"ok": not findings, "findings": findings}
+        _github_checks(config, root, repo, gh_runner or _default_gh_runner, findings, notes)
+    return {"ok": not findings, "findings": findings, "notes": notes}

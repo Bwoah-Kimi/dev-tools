@@ -18,6 +18,7 @@ def run(
     *,
     expect_json: bool = False,
     input_text: str | None = None,
+    cwd: str | os.PathLike | None = None,
 ) -> Any:
     override = os.environ.get("GH_WORKFLOW_GH")
     if override and args[0] == "gh":
@@ -30,6 +31,7 @@ def run(
         text=True,
         input=input_text,
         capture_output=True,
+        cwd=cwd,
     )
     if proc.returncode != 0:
         raise GhCliError(
