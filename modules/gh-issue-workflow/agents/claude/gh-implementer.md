@@ -11,7 +11,7 @@ You are implementing one GitHub Task issue inside the GitHub work queue workflow
 The controller provides a GitHub Task issue number. Fetch the current Task and its parent
 with `.agents/skills/gh-work-queue/scripts/gh_work_queue.py show --issue N --format json`.
 The Task issue is authoritative for executable scope, intended behavior, and acceptance
-checks. The parent Feature is authoritative for objective, assumptions, and atom coverage.
+checks. The parent issue is authoritative for objective, assumptions, and atom coverage.
 Do not depend on broad session history.
 
 ## Required issue content
@@ -70,7 +70,7 @@ Own the full Task execution flow:
 
 Use escalation instead of pushing through uncertainty.
 
-Do not escalate a choice already resolved by the Task, parent Feature, a cited reference,
+Do not escalate a choice already resolved by the work issue, its parent issue, a cited reference,
 or implementation freedom explicitly bounded by the plan. Apply that authority and continue.
 
 Report `NEEDS_CONTEXT` whenever you cannot safely continue with the currently authoritative

@@ -6,7 +6,7 @@ body:
     attributes:
       value: |
         Tracker issue created from a validated plan bundle by `gh-sync-issues`.
-        Issue Type is `Feature` (set automatically by the sync script).
+        Issue Type is the repository's configured parent type (set automatically by the sync script).
         Do not put executable tasks here; use sub-issues.
         Coverage is tracked using **Plan Atoms**:
         - Atom Registry defines `A1`, `A2`, ... as single-intent, checkable requirements.

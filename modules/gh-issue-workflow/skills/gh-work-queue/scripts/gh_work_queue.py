@@ -145,7 +145,7 @@ def _cmd_pr_body(args: argparse.Namespace) -> int:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description=f"Operate a GitHub issues-only Task work queue. {SETUP_HINT}"
+        description=f"Operate the repository's configured GitHub work-issue queue. {SETUP_HINT}"
     )
 
     def add_common_args(target: argparse.ArgumentParser) -> None:

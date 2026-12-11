@@ -47,7 +47,7 @@ Do not pre-author exact requirement deltas in the issue. Expected spec paths are
    ```
 
 4. Inspect the render for missing scope, malformed bodies, wrong types, and dependency errors. Fix and repeat validation/rendering.
-5. Build a review packet containing the verbatim plan, verbatim bundle, actual template paths, latest validation output, and latest dry-run output. Exclude session history and unsupported confidence claims.
+5. Build a review packet containing the verbatim plan, verbatim bundle, the repository's `spec_policy` (mode and roots), actual template paths, latest validation output, and latest dry-run output. Exclude session history and unsupported confidence claims.
 6. Dispatch the configured bundle reviewer. Re-review every changed revision until approved. If subagents are unavailable, stop and report the limitation.
 7. Record the approved hash and policy:
 

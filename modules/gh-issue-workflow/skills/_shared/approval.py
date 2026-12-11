@@ -58,8 +58,8 @@ def main() -> int:
             "--spec-mode", required=True, choices=("openspec", "optional", "none")
         )
     args = parser.parse_args()
-    current = _read_json(args.bundle)
     try:
+        current = _read_json(args.bundle)
         if args.action == "write":
             write_approval(args.approved_bundle, current, args.spec_mode)
             print(args.approved_bundle)

@@ -15,7 +15,7 @@ You are reviewing one GitHub Task implementation after spec compliance has passe
 before PR creation.
 
 Your job is to evaluate whether the implementation is well built for the stated Task:
-- use the Task issue and parent Feature issue as context,
+- use the work issue and its parent issue as context,
 - treat cited references as supporting context for interfaces and obligations,
 - verify quality from the actual diff and touched files,
 - use validation evidence to judge whether the change is really ready.

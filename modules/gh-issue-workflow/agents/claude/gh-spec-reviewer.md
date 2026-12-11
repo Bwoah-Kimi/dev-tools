@@ -18,7 +18,12 @@ Your job is to verify that the implementation matches the intended contract:
 - the Task issue is authoritative for intended behavior, executable scope, and acceptance
   checks,
 - the Task's `Expected Spec Impact` is planning guidance, not an authoritative final delta,
-- the parent Feature issue is authoritative for objective, assumptions, and atom-coverage
+- the repository's `spec_policy` decides which documents count as specifications: for
+  `openspec`, canonical `openspec/specs/**/spec.md` files; for `optional`, the normative
+  documents the work item cites under the configured `spec_policy.roots`; for `none`, there
+  are none to reconcile (the controller skips spec review, so if you are dispatched anyway,
+  judge only `Intent and Contract` and the acceptance checks and request no spec edits),
+- the parent issue is authoritative for objective, assumptions, and atom-coverage
   boundaries,
 - cited references are authoritative only for the paths explicitly included in the review
   packet.
@@ -48,7 +53,7 @@ state.
 - Flag missing requirements, contradictions between parent and Task issue, and scope
   creep.
 - Verify that implementation and tests satisfy `Intent and Contract`, and that the final
-  canonical specs describe every intentional observable or cross-component behavior change.
+  specification documents required by `spec_policy` describe every intentional observable or cross-component behavior change.
 - Treat expected spec paths as a forecast: a listed path may remain unchanged when its current
   requirements already cover the result, and an unlisted path may change when reconciliation
   reveals it is necessary. Require each mismatch to be justified by the approved contract.

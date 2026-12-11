@@ -51,17 +51,8 @@ class PlanSyncError(RuntimeError):
     pass
 
 
-OUT_ROOT = Path("out/gh-plan-to-issues")
 STATE_FILENAME = "state.json"
 PARENT_CHANGE_ID_PREFIX = "parent"
-
-REQUIRED_PARENT_FORM_IDS = {
-    "objective",
-    "scope",
-    "assumptions",
-    "atom_registry",
-    "coverage_matrix",
-}
 
 
 def _build_coverage_matrix(
@@ -288,14 +279,14 @@ def _safe_load_json(path: Path) -> dict[str, Any]:
 def _parse_args() -> argparse.Namespace:
     epilog = "\n".join([
         "Sync behavior:",
-        "  - archives runs under out/gh-plan-to-issues/<plan_key>/runs/<run_id>/",
-        "  - snapshots the source plan under "
-        "out/gh-plan-to-issues/<plan_key>/runs/<run_id>/plan.md",
-        "  - creates/updates the parent issue (Issue Type = Feature)",
-        "  - creates/updates sub-issues (Issue Type = Task)",
-        "  - links sub-issues under the parent issue",
+        "  - archives runs under <paths.plan>/<plan_key>/runs/<run_id>/ (configured plan output root)",
+        "  - snapshots the source plan under <paths.plan>/<plan_key>/runs/<run_id>/plan.md",
+        "  - creates/updates the parent issue (configured parent Issue Type)",
+        "  - creates/updates work issues (configured work Issue Type)",
+        "  - links work issues under the parent issue",
         "  - closes the previous active run's issues for that plan_key",
         "  - reconciles dependencies using GitHub-native Blocked by links (items[].dependencies)",
+        "A live sync requires --approved-bundle; --dry-run writes nothing.",
         "Use --force-new-run to rotate even when the bundle is unchanged.",
         "",
         SETUP_HINT,

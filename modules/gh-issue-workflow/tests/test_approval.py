@@ -7,6 +7,19 @@ from approval import ApprovalError, load_approved_bundle, write_approval
 from test_spec_policy import bundle_without_impact
 
 SYNC = Path(__file__).resolve().parents[1] / "skills" / "gh-sync-issues" / "scripts" / "gh_sync_plan.py"
+APPROVAL = Path(__file__).resolve().parents[1] / "skills" / "_shared" / "approval.py"
+
+
+def test_approval_cli_reports_a_missing_bundle_without_a_traceback(tmp_path):
+    result = subprocess.run([
+        sys.executable, str(APPROVAL), "verify",
+        "--bundle", str(tmp_path / "missing.json"),
+        "--approved-bundle", str(tmp_path / "approved.json"),
+        "--spec-mode", "none",
+    ], text=True, capture_output=True, check=False)
+    assert result.returncode == 1
+    assert result.stderr.startswith("ERROR:")
+    assert "Traceback" not in result.stderr
 
 
 def test_approval_round_trip(tmp_path):
