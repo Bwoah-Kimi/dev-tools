@@ -115,8 +115,11 @@ or with `all`, deletes every manifest; it never deletes or changes a Codex
 conversation and does not undo a completed migration.
 
 History migration validates the known JSONL and SQLite fields before writing.
-Unsupported or compressed session formats cause it to stop without making a
-best-effort partial conversion.
+Compressed `.jsonl.zst` sessions are supported when a `zstd` binary is available
+(on `PATH`, in a local Miniconda/Anaconda install, or through the `ZSTD`
+environment variable); they are decompressed, rewritten, and recompressed
+atomically. Unsupported session formats still stop without making a best-effort
+partial conversion.
 
 ## Provider model mapping
 

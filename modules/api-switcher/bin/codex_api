@@ -6,6 +6,7 @@ import re
 import shutil
 import sqlite3
 import stat
+import subprocess
 import sys
 import tempfile
 import uuid
@@ -20,6 +21,7 @@ KEY_VALUE_RE = re.compile(r"^([A-Za-z0-9_-]+)\s*=\s*(.+)\s*$")
 STATE_DB_RE = re.compile(r"^state_(\d+)\.sqlite$")
 BACKUP_ID_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 BACKUP_FORMAT_VERSION = 1
+ZSTD_SUFFIX = ".jsonl.zst"
 
 
 class HistoryError(Exception):
@@ -319,12 +321,107 @@ def validate_state_db(connection: sqlite3.Connection, path: Path) -> None:
         raise HistoryError(f"unsupported Codex database schema in {path}: missing {missing}")
 
 
+def find_zstd() -> list[str]:
+    override = os.environ.get("ZSTD")
+    candidates: list[list[str]] = []
+    if override:
+        candidates.append([override])
+    candidates.append(["zstd"])
+    home = Path.home()
+    for install in ("miniconda3", "anaconda3"):
+        candidates.append([str(home / install / "Library" / "bin" / "zstd.exe")])
+    for command in candidates:
+        try:
+            result = subprocess.run(command + ["--version"], capture_output=True)
+        except OSError:
+            continue
+        if result.returncode == 0:
+            return command
+    raise HistoryError(
+        "compressed Codex sessions need zstd; install zstd or set the ZSTD environment variable"
+    )
+
+
+def is_compressed_session(path: Path) -> bool:
+    return path.name.endswith(ZSTD_SUFFIX)
+
+
+def read_session_first_line(path: Path) -> str:
+    if is_compressed_session(path):
+        zstd = find_zstd()
+        process = subprocess.Popen(
+            zstd + ["-d", "-c", str(path)],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+        )
+        try:
+            first_line = process.stdout.readline() if process.stdout else b""
+        finally:
+            if process.stdout is not None:
+                process.stdout.close()
+            process.terminate()
+            process.wait()
+        return first_line.decode("utf-8")
+    with path.open("r", encoding="utf-8") as handle:
+        return handle.readline()
+
+
+def rewrite_session_first_line(path: Path, first_line: str) -> None:
+    file_stat = path.stat()
+    encoded = first_line.encode("utf-8")
+    temp_path = None
+    try:
+        handle = tempfile.NamedTemporaryFile(
+            "wb", dir=path.parent, prefix=f".{path.name}.", delete=False
+        )
+        temp_path = Path(handle.name)
+        try:
+            if is_compressed_session(path):
+                zstd = find_zstd()
+                decoder = subprocess.Popen(
+                    zstd + ["-d", "-c", str(path)],
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.DEVNULL,
+                )
+                encoder = subprocess.Popen(
+                    zstd + ["-q", "-c"],
+                    stdin=subprocess.PIPE,
+                    stdout=handle,
+                    stderr=subprocess.DEVNULL,
+                )
+                if decoder.stdout is None or encoder.stdin is None:
+                    raise HistoryError(f"failed to start zstd for {path}")
+                decoder.stdout.readline()
+                encoder.stdin.write(encoded + b"\n")
+                shutil.copyfileobj(decoder.stdout, encoder.stdin)
+                encoder.stdin.close()
+                decoder.stdout.close()
+                decoder.wait()
+                encoder.wait()
+                if decoder.returncode != 0 or encoder.returncode != 0:
+                    raise HistoryError(f"failed to rewrite compressed session {path}")
+            else:
+                with path.open("rb") as source:
+                    source.readline()
+                    handle.write(encoded + b"\n")
+                    shutil.copyfileobj(source, handle)
+            handle.flush()
+            os.fsync(handle.fileno())
+        finally:
+            handle.close()
+        os.chmod(temp_path, stat.S_IMODE(file_stat.st_mode))
+        os.replace(temp_path, path)
+    except Exception:
+        if temp_path is not None and temp_path.exists():
+            temp_path.unlink(missing_ok=True)
+        raise
+
+
 def parse_session(path: Path, codex_dir: Path) -> dict[str, str]:
     if path.is_symlink():
         raise HistoryError(f"refusing symlinked session file: {path}")
     try:
-        with path.open("r", encoding="utf-8") as handle:
-            first_line = handle.readline()
+        first_line = read_session_first_line(path)
     except (OSError, UnicodeError) as exc:
         raise HistoryError(f"failed to read session metadata from {path}: {exc}") from exc
     try:
@@ -349,60 +446,35 @@ def parse_session(path: Path, codex_dir: Path) -> dict[str, str]:
 
 def collect_sessions(codex_dir: Path) -> list[dict[str, str]]:
     sessions = []
-    seen_ids = set()
     for directory_name in ("sessions", "archived_sessions"):
         directory = codex_dir / directory_name
         if not directory.exists():
             continue
-        compressed = sorted(directory.rglob("*.jsonl.zst"))
-        if compressed:
-            raise HistoryError(
-                f"compressed Codex sessions are not supported yet: {compressed[0]}"
-            )
-        for path in sorted(directory.rglob("*.jsonl")):
-            session = parse_session(path, codex_dir)
-            if session["id"] in seen_ids:
-                raise HistoryError(f"duplicate Codex session id: {session['id']}")
-            seen_ids.add(session["id"])
-            sessions.append(session)
+        paths = sorted(directory.rglob("*.jsonl")) + sorted(
+            directory.rglob(f"*{ZSTD_SUFFIX}")
+        )
+        for path in paths:
+            sessions.append(parse_session(path, codex_dir))
     return sessions
 
 
 def set_session_provider(
     path: Path, *, expected_provider: str, target_provider: str
 ) -> None:
-    file_stat = path.stat()
-    temp_path = None
+    first_line = read_session_first_line(path)
     try:
-        with path.open("r", encoding="utf-8") as source:
-            first_line = source.readline()
-            record = json.loads(first_line)
-            payload = record.get("payload") if isinstance(record, dict) else None
-            current_provider = payload.get("model_provider") if isinstance(payload, dict) else None
-            if record.get("type") != "session_meta" or current_provider != expected_provider:
-                raise HistoryError(
-                    f"session metadata changed while migrating: {path}"
-                )
-            payload["model_provider"] = target_provider
-            with tempfile.NamedTemporaryFile(
-                "w",
-                encoding="utf-8",
-                dir=path.parent,
-                prefix=f".{path.name}.",
-                delete=False,
-            ) as target:
-                target.write(json.dumps(record, ensure_ascii=False, separators=(",", ":")))
-                target.write("\n")
-                shutil.copyfileobj(source, target)
-                target.flush()
-                os.fsync(target.fileno())
-                temp_path = Path(target.name)
-        os.chmod(temp_path, stat.S_IMODE(file_stat.st_mode))
-        os.replace(temp_path, path)
-    except Exception:
-        if temp_path is not None and temp_path.exists():
-            temp_path.unlink(missing_ok=True)
-        raise
+        record = json.loads(first_line)
+    except json.JSONDecodeError as exc:
+        raise HistoryError(f"malformed first JSONL record in {path}: {exc}") from exc
+    payload = record.get("payload") if isinstance(record, dict) else None
+    current_provider = payload.get("model_provider") if isinstance(payload, dict) else None
+    if record.get("type") != "session_meta" or current_provider != expected_provider:
+        raise HistoryError(f"session metadata changed while migrating: {path}")
+    payload["model_provider"] = target_provider
+    rewrite_session_first_line(
+        path,
+        json.dumps(record, ensure_ascii=False, separators=(",", ":")),
+    )
 
 
 def backup_directory(codex_dir: Path) -> Path:
@@ -650,13 +722,18 @@ def sync_history(codex_dir: Path, target_provider: str, *, dry_run: bool) -> Non
 def restore_history(codex_dir: Path, backup_id: str, *, dry_run: bool) -> None:
     manifest = load_manifest(codex_dir, backup_id)
     state_db = find_state_db(codex_dir)
-    sessions_by_id = {session["id"]: session for session in collect_sessions(codex_dir)}
+    sessions = collect_sessions(codex_dir)
+    sessions_by_path = {session["path"]: session for session in sessions}
+    sessions_by_id = {session["id"]: session for session in sessions}
     database_providers = read_database_providers(state_db)
     session_changes = []
     for saved in manifest["sessions"]:
         thread_id = saved.get("id")
+        saved_path = saved.get("path")
         target_provider = saved.get("provider")
-        current = sessions_by_id.get(thread_id)
+        current = sessions_by_path.get(saved_path) if isinstance(saved_path, str) else None
+        if current is None and isinstance(thread_id, str):
+            current = sessions_by_id.get(thread_id)
         if current is None:
             raise HistoryError(f"cannot restore missing session: {thread_id}")
         if not isinstance(target_provider, str) or not target_provider:
