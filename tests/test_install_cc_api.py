@@ -46,6 +46,8 @@ class InstallCcApiTest(unittest.TestCase):
             self.assertTrue((home / ".local" / "bin" / "cc_api").exists())
             provider_list = json.loads((home / ".claude" / "provider_list.json").read_text(encoding="utf-8"))
             self.assertEqual(provider_list["cubence"]["ANTHROPIC_AUTH_TOKEN"], "<fill-me>")
+            self.assertEqual(provider_list["kimi"]["ANTHROPIC_BASE_URL"], "https://api.moonshot.cn/anthropic")
+            self.assertEqual(provider_list["kimi"]["ANTHROPIC_MODEL"], "kimi-k3.1-pro[1m]")
             settings = (home / ".claude" / "settings.json").read_text(encoding="utf-8")
             self.assertIn('"PATH": "/usr/bin"', settings)
 
