@@ -51,6 +51,7 @@ class InstallCodexApiTest(unittest.TestCase):
             auth_list = json.loads((home / ".codex" / "auth_list.json").read_text(encoding="utf-8"))
             self.assertEqual(auth_list["PACIFIC-Lab"], "<fill-me>")
             self.assertEqual(auth_list["kimi"], "<fill-me>")
+            self.assertEqual(auth_list["deepseek"], "<fill-me>")
             self.assertEqual(auth_list["packycode"], "<fill-me>")
             self.assertEqual(auth_list["codex-for-me-main"], "<fill-me>")
             provider_models = json.loads(
@@ -58,12 +59,15 @@ class InstallCodexApiTest(unittest.TestCase):
             )
             self.assertEqual(provider_models["kimi"]["model"], "kimi-k3.1-pro")
             self.assertEqual(provider_models["kimi"]["model_context_window"], 1048576)
+            self.assertEqual(provider_models["deepseek"]["model"], "deepseek-flash")
+            self.assertEqual(provider_models["deepseek"]["model_context_window"], 1048576)
             config = (home / ".codex" / "config.toml").read_text(encoding="utf-8")
             self.assertIn('model_provider = "micu"', config)
             self.assertIn('[projects."/tmp/project"]', config)
             self.assertIn('trust_level = "trusted"', config)
             self.assertIn('[model_providers.PACIFIC-Lab]', config)
             self.assertIn('[model_providers.cubence]', config)
+            self.assertIn('[model_providers.deepseek]', config)
             self.assertIn('[model_providers.codex-for-me-bk2]', config)
 
 

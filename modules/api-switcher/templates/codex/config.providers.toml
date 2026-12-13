@@ -13,6 +13,12 @@ base_url = "https://api.moonshot.cn/v1"
 wire_api = "responses"
 requires_openai_auth = true
 
+[model_providers.deepseek]
+name = "DeepSeek"
+base_url = "https://api.deepseek.com/"
+wire_api = "responses"
+requires_openai_auth = true
+
 [model_providers.packycode]
 name = "packycode"
 base_url = "https://codex-api.packycode.com/v1"

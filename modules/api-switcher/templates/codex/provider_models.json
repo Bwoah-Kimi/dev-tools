@@ -6,5 +6,10 @@
   "kimi": {
     "model": "kimi-k3.1-pro",
     "model_context_window": 1048576
+  },
+  "deepseek": {
+    "model": "deepseek-flash",
+    "model_context_window": 1048576,
+    "model_reasoning_effort": "high"
   }
 }
