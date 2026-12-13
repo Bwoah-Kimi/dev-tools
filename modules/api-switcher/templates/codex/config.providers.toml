@@ -7,6 +7,12 @@ wire_api = "responses"
 requires_openai_auth = true
 supports_websockets = true
 
+[model_providers.kimi]
+name = "Kimi"
+base_url = "https://api.moonshot.cn/v1"
+wire_api = "responses"
+requires_openai_auth = true
+
 [model_providers.packycode]
 name = "packycode"
 base_url = "https://codex-api.packycode.com/v1"

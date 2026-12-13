@@ -217,6 +217,83 @@ def replace_model_provider(config_text: str, provider: str) -> str:
     return updated
 
 
+MODEL_FIELDS = ("model", "model_context_window", "model_reasoning_effort")
+
+
+def load_provider_models(path: Path) -> dict[str, dict[str, object]]:
+    data = load_json(path, required=False)
+    models: dict[str, dict[str, object]] = {}
+    for provider_name, spec in data.items():
+        if not isinstance(provider_name, str) or not provider_name:
+            fail(f"invalid provider name in {path}")
+        if not isinstance(spec, dict):
+            fail(f"provider '{provider_name}' must map to an object in {path}")
+        normalized: dict[str, object] = {}
+        for key, value in spec.items():
+            if key not in MODEL_FIELDS:
+                fail(
+                    f"provider '{provider_name}' has unsupported model field "
+                    f"'{key}' in {path}"
+                )
+            if key == "model_context_window":
+                if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+                    fail(
+                        f"provider '{provider_name}' has an invalid "
+                        f"model_context_window in {path}"
+                    )
+            elif not isinstance(value, str) or not value:
+                fail(f"provider '{provider_name}' has an invalid {key} in {path}")
+            normalized[key] = value
+        models[provider_name] = normalized
+    return models
+
+
+def render_toml_value(value: object) -> str:
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, int):
+        return str(value)
+    return json.dumps(value)
+
+
+def set_top_level_value(config_text: str, key: str, value: object) -> str:
+    pattern = re.compile(rf'(?m)^{key}\s*=\s*(?:"[^"]*"|\d+)[ \t]*$')
+    updated, count = pattern.subn(f"{key} = {render_toml_value(value)}", config_text, count=1)
+    if count:
+        return updated
+    anchor = re.search(r'(?m)^model_provider\s*=\s*"[^"]*"\s*$', config_text)
+    if not anchor:
+        fail("could not locate top-level model_provider in config.toml")
+    insert_at = anchor.end()
+    return config_text[:insert_at] + f"\n{key} = {render_toml_value(value)}" + config_text[insert_at:]
+
+
+def remove_top_level_value(config_text: str, key: str) -> str:
+    pattern = re.compile(rf'(?m)^{key}\s*=\s*(?:"[^"]*"|\d+)[ \t]*\n?')
+    return pattern.sub("", config_text, count=1)
+
+
+def apply_provider_model(
+    config_text: str, spec: dict[str, object]
+) -> str:
+    updated = config_text
+    for field in MODEL_FIELDS:
+        if field not in spec:
+            updated = remove_top_level_value(updated, field)
+    for field in reversed(MODEL_FIELDS):
+        if field in spec:
+            updated = set_top_level_value(updated, field, spec[field])
+    return updated
+
+
+def top_level_value(config_text: str, key: str) -> str | None:
+    match = re.search(rf'(?m)^{key}\s*=\s*("[^"]*"|\d+)[ \t]*$', config_text)
+    if not match:
+        return None
+    raw = match.group(1)
+    return raw[1:-1] if raw.startswith('"') else raw
+
+
 def codex_home() -> Path:
     configured = os.environ.get("CODEX_HOME")
     return Path(configured).expanduser() if configured else Path.home() / ".codex"
@@ -716,6 +793,7 @@ def main(argv: list[str]) -> int:
     config_path = codex_dir / "config.toml"
     auth_path = codex_dir / "auth.json"
     auth_list_path = codex_dir / "auth_list.json"
+    models_path = codex_dir / "provider_models.json"
     config, config_text = load_config(config_path)
     providers = config.get("model_providers")
     active_provider = config.get("model_provider")
@@ -723,6 +801,7 @@ def main(argv: list[str]) -> int:
         fail(f"missing or empty model_providers in {config_path}")
     if not isinstance(active_provider, str) or not active_provider:
         fail(f"missing model_provider in {config_path}")
+    provider_models = load_provider_models(models_path)
 
     try:
         if args.list:
@@ -731,7 +810,11 @@ def main(argv: list[str]) -> int:
                 marker = "*" if provider_name == active_provider else " "
                 stored = auth_list.get(provider_name)
                 has_key = "yes" if isinstance(stored, str) and stored else "no"
-                print(f"{marker} {provider_name}  key: {has_key}")
+                spec = provider_models.get(provider_name, {})
+                print(
+                    f"{marker} {provider_name}  key: {has_key}"
+                    f"  model: {spec.get('model', '-')}"
+                )
             return 0
 
         if args.current:
@@ -751,6 +834,10 @@ def main(argv: list[str]) -> int:
                 print("auth: out of sync")
             else:
                 print("auth: missing")
+            print(f"model: {top_level_value(config_text, 'model') or '-'}")
+            context_window = top_level_value(config_text, "model_context_window")
+            if context_window is not None:
+                print(f"context window: {context_window}")
             return 0
 
         if args.history_backups:
@@ -769,6 +856,15 @@ def main(argv: list[str]) -> int:
             validate_switch(
                 args.switch, providers=providers, auth_list_path=auth_list_path
             )
+            spec = provider_models.get(args.switch)
+            if spec is None:
+                eprint(
+                    f"warning: no model mapping for '{args.switch}' in {models_path};"
+                    " leaving model fields unchanged"
+                )
+                switch_text = config_text
+            else:
+                switch_text = apply_provider_model(config_text, spec)
             if args.sync_history is not None:
                 sync_target = args.sync_history or args.switch
                 if sync_target != args.switch:
@@ -782,7 +878,7 @@ def main(argv: list[str]) -> int:
                 providers=providers,
                 auth_list_path=auth_list_path,
                 config_path=config_path,
-                config_text=config_text,
+                config_text=switch_text,
                 auth_path=auth_path,
             )
             return 0

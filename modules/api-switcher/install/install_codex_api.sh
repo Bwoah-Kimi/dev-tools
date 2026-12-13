@@ -13,6 +13,7 @@ CODEX_DIR="${HOME_DIR}/.codex"
 BIN_DIR="${HOME_DIR}/.local/bin"
 TARGET_SCRIPT="${BIN_DIR}/codex_api"
 TARGET_AUTH_LIST="${CODEX_DIR}/auth_list.json"
+TARGET_PROVIDER_MODELS="${CODEX_DIR}/provider_models.json"
 TARGET_CONFIG="${CODEX_DIR}/config.toml"
 
 print_step "Installing codex_api"
@@ -21,6 +22,7 @@ ensure_dir "${BIN_DIR}"
 
 backup_file "${TARGET_SCRIPT}"
 backup_file "${TARGET_AUTH_LIST}"
+backup_file "${TARGET_PROVIDER_MODELS}"
 backup_file "${TARGET_CONFIG}"
 
 copy_file "${MODULE_ROOT}/bin/codex_api" "${TARGET_SCRIPT}"
@@ -30,11 +32,16 @@ PYTHON_BIN="$(find_python)"
     "${TARGET_AUTH_LIST}" \
     "${MODULE_ROOT}/templates/codex/auth_list.json"
 
+"${PYTHON_BIN}" "${MODULE_ROOT}/lib/merge_json_template.py" \
+    "${TARGET_PROVIDER_MODELS}" \
+    "${MODULE_ROOT}/templates/codex/provider_models.json"
+
 "${PYTHON_BIN}" "${MODULE_ROOT}/lib/merge_codex_config.py" \
     "${TARGET_CONFIG}" \
     "${MODULE_ROOT}/templates/codex/config.providers.toml"
 
 printf 'Installed: %s\n' "${TARGET_SCRIPT}"
 printf 'Merged auth keys into: %s\n' "${TARGET_AUTH_LIST}"
+printf 'Merged provider models into: %s\n' "${TARGET_PROVIDER_MODELS}"
 printf 'Note: existing API keys were preserved; new entries use placeholder values\n'
 printf 'Merged helper-managed providers into: %s\n' "${TARGET_CONFIG}"

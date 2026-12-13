@@ -1,0 +1,10 @@
+{
+  "PACIFIC-Lab": {
+    "model": "gpt-6.2-sol",
+    "model_reasoning_effort": "xhigh"
+  },
+  "kimi": {
+    "model": "kimi-k3.1-pro",
+    "model_context_window": 1048576
+  }
+}

@@ -7,6 +7,7 @@ $CodexDir = "$env:USERPROFILE\.codex"
 $TargetScript = "$BinDir\codex_api"
 $TargetBat = "$BinDir\codex_api.bat"
 $TargetAuthList = "$CodexDir\auth_list.json"
+$TargetProviderModels = "$CodexDir\provider_models.json"
 $TargetConfig = "$CodexDir\config.toml"
 
 function Backup-IfExists($path) {
@@ -61,6 +62,7 @@ Write-Host "Using Python: $PythonExe $($PythonPrefix -join ' ')"
 Backup-IfExists $TargetScript
 Backup-IfExists $TargetBat
 Backup-IfExists $TargetAuthList
+Backup-IfExists $TargetProviderModels
 Backup-IfExists $TargetConfig
 
 Copy-Item "$ModuleRoot\bin\codex_api" $TargetScript -Force
@@ -68,6 +70,12 @@ Copy-Item "$ModuleRoot\bin\codex_api.bat" $TargetBat -Force
 & $PythonExe @PythonPrefix "$ModuleRoot\lib\merge_json_template.py" $TargetAuthList "$ModuleRoot\templates\codex\auth_list.json"
 if ($LASTEXITCODE -ne 0) {
     Write-Error "Failed to merge auth template into $TargetAuthList"
+    exit 1
+}
+
+& $PythonExe @PythonPrefix "$ModuleRoot\lib\merge_json_template.py" $TargetProviderModels "$ModuleRoot\templates\codex\provider_models.json"
+if ($LASTEXITCODE -ne 0) {
+    Write-Error "Failed to merge provider model template into $TargetProviderModels"
     exit 1
 }
 
@@ -80,6 +88,7 @@ if ($LASTEXITCODE -ne 0) {
 Write-Host "Installed: $TargetScript"
 Write-Host "Installed: $TargetBat"
 Write-Host "Merged auth keys into: $TargetAuthList"
+Write-Host "Merged provider models into: $TargetProviderModels"
 Write-Host "Note: existing API keys were preserved; new entries use placeholder values"
 Write-Host "Merged helper-managed providers into: $TargetConfig"
 

@@ -8,7 +8,7 @@ Provider switchers for Claude Code and Codex.
 bin/        cc_api, codex_api, and Windows .bat launchers
 install/    Linux/WSL and Windows installers
 lib/        JSON and Codex TOML merge helpers
-templates/  sanitized provider, auth, and permission templates
+templates/  sanitized provider, auth, model, and permission templates
 ```
 
 ## Prerequisites
@@ -72,6 +72,7 @@ Windows installers copy both the Python script and a `.bat` launcher to `%USERPR
 - merges `templates/codex/auth_list.json` into `~/.codex/auth_list.json`
 - preserves existing API keys
 - merges helper-managed provider config from `templates/codex/config.providers.toml` into `~/.codex/config.toml`
+- merges `templates/codex/provider_models.json` into `~/.codex/provider_models.json`
 - preserves the active provider when it still exists in the provider template
 - preserves unrelated local Codex config, including project trust settings
 
@@ -82,7 +83,7 @@ cc_api -l, --list              # list providers with key status and active match
 cc_api -c, --current           # show active provider
 cc_api -s, --switch <provider> # switch to a provider
 
-codex_api -l, --list              # list available Codex providers
+codex_api -l, --list              # list providers with key, model, and active marker
 codex_api -c, --current           # show active provider
 codex_api -s, --switch <provider> # switch to a provider
 
@@ -117,6 +118,28 @@ History migration validates the known JSONL and SQLite fields before writing.
 Unsupported or compressed session formats cause it to stop without making a
 best-effort partial conversion.
 
+## Provider model mapping
+
+Codex keeps the model and its context window in top-level `config.toml` fields,
+so a provider switch also has to change them. `~/.codex/provider_models.json`
+maps each provider to the fields it needs:
+
+```json
+{
+  "PACIFIC-Lab": { "model": "gpt-6.2-sol", "model_reasoning_effort": "xhigh" },
+  "kimi": { "model": "kimi-k3.1-pro", "model_context_window": 1048576 }
+}
+```
+
+On `--switch`, `model`, `model_context_window`, and `model_reasoning_effort`
+are set from the entry, and fields the entry omits are removed so the previous
+provider's values do not leak into the next one. Providers without an entry
+are left untouched and print a warning. `codex_api -l` shows the configured
+model, and `codex_api -c` shows the active model and context window.
+
+The installer merges the template into the local file without overwriting
+existing entries, so provider-specific values can be edited locally.
+
 ## Manual follow-up
 
 The repo intentionally does not store real API keys or private tokens.
@@ -124,6 +147,7 @@ The repo intentionally does not store real API keys or private tokens.
 After first-time installation, fill in real secrets in:
 
 - `~/.codex/auth_list.json` — one key per Codex provider alias
+- `~/.codex/provider_models.json` — model, context window, and reasoning effort per Codex provider
 - `~/.claude/provider_list.json` — env vars per Claude Code provider
 
 Re-running an installer after adding new providers to the templates adds the new entries without touching your existing keys.
