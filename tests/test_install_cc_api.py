@@ -48,6 +48,9 @@ class InstallCcApiTest(unittest.TestCase):
             self.assertEqual(provider_list["cubence"]["ANTHROPIC_AUTH_TOKEN"], "<fill-me>")
             self.assertEqual(provider_list["kimi"]["ANTHROPIC_BASE_URL"], "https://api.moonshot.cn/anthropic")
             self.assertEqual(provider_list["kimi"]["ANTHROPIC_MODEL"], "kimi-k3.1-pro[1m]")
+            self.assertEqual(provider_list["deepseek"]["ANTHROPIC_BASE_URL"], "https://api.deepseek.com/anthropic")
+            self.assertEqual(provider_list["deepseek"]["ANTHROPIC_MODEL"], "deepseek-flash[1m]")
+            self.assertEqual(provider_list["deepseek"]["ANTHROPIC_DEFAULT_FABLE_MODEL"], "deepseek-flash[1m]")
             settings = (home / ".claude" / "settings.json").read_text(encoding="utf-8")
             self.assertIn('"PATH": "/usr/bin"', settings)
 
