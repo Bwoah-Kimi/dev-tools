@@ -78,7 +78,7 @@ copy.
 
 - `~/.codex/` must already exist before installing `codex_api`.
 - `~/.claude/` must already exist before installing `cc_api`.
-- `python3` is required on Linux/WSL; `python` is required on Windows.
+- `python3` is required on Linux/WSL; on Windows the installers auto-detect `python` or `py -3` (set `PYTHON` to override).
 - `proxy` is most useful when `~/.bashrc` sources `~/.bash_functions`.
 
 ## Secrets and templates

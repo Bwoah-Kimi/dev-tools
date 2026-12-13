@@ -23,7 +23,7 @@ templates/  sanitized provider, auth, and permission templates
 
 - `%USERPROFILE%\.claude\` must already exist before running `install_cc_api_windows.ps1`.
 - `%USERPROFILE%\.codex\` must already exist before running `install_codex_api_windows.ps1`.
-- `python` must be available on `PATH`.
+- a working Python 3 is available: the installers try `PYTHON`, `python`, `py -3`, miniconda/Anaconda, and `%LOCALAPPDATA%\Programs\Python\Python3*`. The Microsoft Store `python` stub is ignored.
 
 ## Install
 
