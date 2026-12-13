@@ -78,7 +78,7 @@ Windows installers copy both the Python script and a `.bat` launcher to `%USERPR
 ## Usage
 
 ```bash
-cc_api -l, --list              # list available Claude Code providers
+cc_api -l, --list              # list providers with key status and active match
 cc_api -c, --current           # show active provider
 cc_api -s, --switch <provider> # switch to a provider
 

@@ -27,5 +27,9 @@
     "ANTHROPIC_DEFAULT_HAIKU_MODEL": "GLM-5",
     "ANTHROPIC_DEFAULT_SONNET_MODEL": "GLM-5.1",
     "ANTHROPIC_DEFAULT_OPUS_MODEL": "GLM-5.1"
+  },
+  "PACIFIC-Lab": {
+    "ANTHROPIC_AUTH_TOKEN": "<fill-me>",
+    "ANTHROPIC_BASE_URL": "https://api.tianyuj.com"
   }
 }
