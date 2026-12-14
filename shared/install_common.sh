@@ -47,6 +47,19 @@ set_executable() {
     chmod 755 "$1"
 }
 
+normalize_line_endings() {
+    local path="$1"
+    local tmp=""
+
+    [[ -f "${path}" ]] || return 0
+    if LC_ALL=C grep -q $'\r' "${path}"; then
+        tmp="$(mktemp)"
+        tr -d '\r' < "${path}" > "${tmp}"
+        cat "${tmp}" > "${path}"
+        rm -f "${tmp}"
+    fi
+}
+
 find_python() {
     local candidates=()
     if [[ -n "${PYTHON:-}" ]]; then

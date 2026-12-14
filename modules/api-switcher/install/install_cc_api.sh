@@ -22,6 +22,7 @@ backup_file "${TARGET_SCRIPT}"
 backup_file "${TARGET_PROVIDER_LIST}"
 
 copy_file "${MODULE_ROOT}/bin/cc_api" "${TARGET_SCRIPT}"
+normalize_line_endings "${TARGET_SCRIPT}"
 set_executable "${TARGET_SCRIPT}"
 PYTHON_BIN="$(find_python)"
 "${PYTHON_BIN}" "${MODULE_ROOT}/lib/merge_json_template.py" \

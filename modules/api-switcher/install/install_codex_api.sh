@@ -27,6 +27,7 @@ backup_file "${TARGET_PROVIDER_MODELS}"
 backup_file "${TARGET_CONFIG}"
 
 copy_file "${MODULE_ROOT}/bin/codex_api" "${TARGET_SCRIPT}"
+normalize_line_endings "${TARGET_SCRIPT}"
 set_executable "${TARGET_SCRIPT}"
 PYTHON_BIN="$(find_python)"
 "${PYTHON_BIN}" "${MODULE_ROOT}/lib/merge_json_template.py" \
