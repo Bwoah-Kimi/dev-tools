@@ -104,8 +104,9 @@ under the target provider. If the provider is omitted, the active provider in
 `config.toml` is used.
 
 Close Codex CLI sessions and the VS Code Codex extension before a migration.
-The command refuses to continue when it detects an active session or cannot
-acquire the SQLite write transaction.
+The command refuses to continue when a `codex` process is still running
+(`CODEX_API_SKIP_PROCESS_CHECK=1` bypasses that check for automation), when a
+session file is locked, or when it cannot acquire the SQLite write transaction.
 
 Before changing history, the tool writes a small provider-assignment manifest
 under `~/.codex/history-provider-backups/`. It does not copy conversation

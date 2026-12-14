@@ -105,6 +105,7 @@ class CompressedSessionMigrationTest(unittest.TestCase):
     def run_api(self, *arguments):
         environment = dict(os.environ)
         environment["CODEX_HOME"] = str(self.codex_home)
+        environment["CODEX_API_SKIP_PROCESS_CHECK"] = "1"
         return subprocess.run(
             [sys.executable, str(CODEX_API), *arguments],
             cwd=REPO_ROOT,

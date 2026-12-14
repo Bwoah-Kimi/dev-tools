@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import argparse
+import csv
 import json
 import os
 import re
@@ -545,14 +546,89 @@ def read_session_first_line(path: Path) -> str:
                 process.stdout.close()
             process.terminate()
             process.wait()
+        if not first_line:
+            raise HistoryError(
+                f"failed to read session metadata from {path}; "
+                "the file may be in use by Codex"
+            )
         return first_line.decode("utf-8")
-    with path.open("r", encoding="utf-8") as handle:
-        return handle.readline()
+    try:
+        with path.open("r", encoding="utf-8") as handle:
+            return handle.readline()
+    except PermissionError as exc:
+        raise HistoryError(
+            f"session file is in use by another process: {path}; "
+            "fully close Codex (and its VS Code extension) before migrating history"
+        ) from exc
 
 
-def rewrite_session_first_line(path: Path, first_line: str) -> None:
+def _set_field(container: dict, key: str, value: object) -> bool:
+    if value is None:
+        if key in container:
+            del container[key]
+            return True
+        return False
+    if container.get(key) == value:
+        return False
+    container[key] = value
+    return True
+
+
+def apply_session_target(
+    record: dict, *, provider: str, model: str | None, effort: str | None
+) -> bool:
+    changed = False
+    record_type = record.get("type")
+    payload = record.get("payload")
+    if record_type == "session_meta" and isinstance(payload, dict):
+        changed |= _set_field(payload, "model_provider", provider)
+    elif record_type == "event_msg" and isinstance(payload, dict):
+        if payload.get("type") == "thread_settings_applied":
+            settings = payload.get("thread_settings")
+            if isinstance(settings, dict):
+                changed |= _set_field(settings, "model_provider_id", provider)
+                if model is not None:
+                    changed |= _set_field(settings, "model", model)
+                if effort is not None:
+                    changed |= _set_field(settings, "reasoning_effort", effort)
+                collaboration = settings.get("collaboration_mode")
+                if isinstance(collaboration, dict):
+                    inner = collaboration.get("settings")
+                    if isinstance(inner, dict):
+                        if model is not None:
+                            changed |= _set_field(inner, "model", model)
+                        if effort is not None:
+                            changed |= _set_field(inner, "reasoning_effort", effort)
+    elif record_type == "turn_context" and isinstance(payload, dict):
+        if model is not None:
+            changed |= _set_field(payload, "model", model)
+        if effort is not None:
+            changed |= _set_field(payload, "effort", effort)
+    return changed
+
+
+def session_transform(*, provider: str, model: str | None = None, effort: str | None = None):
+    def transform(raw: bytes) -> bytes:
+        newline = raw.endswith(b"\n")
+        body = raw[:-1] if newline else raw
+        try:
+            record = json.loads(body.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            return raw
+        if not isinstance(record, dict):
+            return raw
+        if not apply_session_target(
+            record, provider=provider, model=model, effort=effort
+        ):
+            return raw
+        rendered = json.dumps(record, ensure_ascii=False, separators=(",", ":"))
+        return rendered.encode("utf-8") + (b"\n" if newline else b"")
+
+    return transform
+
+
+def rewrite_session_file(path: Path, transform) -> None:
     file_stat = path.stat()
-    encoded = first_line.encode("utf-8")
     temp_path = None
     try:
         handle = tempfile.NamedTemporaryFile(
@@ -575,9 +651,8 @@ def rewrite_session_first_line(path: Path, first_line: str) -> None:
                 )
                 if decoder.stdout is None or encoder.stdin is None:
                     raise HistoryError(f"failed to start zstd for {path}")
-                decoder.stdout.readline()
-                encoder.stdin.write(encoded + b"\n")
-                shutil.copyfileobj(decoder.stdout, encoder.stdin)
+                for raw in decoder.stdout:
+                    encoder.stdin.write(transform(raw))
                 encoder.stdin.close()
                 decoder.stdout.close()
                 decoder.wait()
@@ -586,9 +661,8 @@ def rewrite_session_first_line(path: Path, first_line: str) -> None:
                     raise HistoryError(f"failed to rewrite compressed session {path}")
             else:
                 with path.open("rb") as source:
-                    source.readline()
-                    handle.write(encoded + b"\n")
-                    shutil.copyfileobj(source, handle)
+                    for raw in source:
+                        handle.write(transform(raw))
             handle.flush()
             os.fsync(handle.fileno())
         finally:
@@ -642,9 +716,7 @@ def collect_sessions(codex_dir: Path) -> list[dict[str, str]]:
     return sessions
 
 
-def set_session_provider(
-    path: Path, *, expected_provider: str, target_provider: str
-) -> None:
+def validate_session_provider(path: Path, expected_provider: str) -> None:
     first_line = read_session_first_line(path)
     try:
         record = json.loads(first_line)
@@ -654,10 +726,29 @@ def set_session_provider(
     current_provider = payload.get("model_provider") if isinstance(payload, dict) else None
     if record.get("type") != "session_meta" or current_provider != expected_provider:
         raise HistoryError(f"session metadata changed while migrating: {path}")
-    payload["model_provider"] = target_provider
-    rewrite_session_first_line(
+
+
+def set_session_provider(
+    path: Path, *, expected_provider: str, target_provider: str
+) -> None:
+    validate_session_provider(path, expected_provider)
+    rewrite_session_file(path, session_transform(provider=target_provider))
+
+
+def sync_session(
+    path: Path,
+    *,
+    expected_provider: str,
+    target_provider: str,
+    target_model: str | None = None,
+    target_effort: str | None = None,
+) -> None:
+    validate_session_provider(path, expected_provider)
+    rewrite_session_file(
         path,
-        json.dumps(record, ensure_ascii=False, separators=(",", ":")),
+        session_transform(
+            provider=target_provider, model=target_model, effort=target_effort
+        ),
     )
 
 
@@ -745,6 +836,101 @@ def hold_writer_locks(codex_dir: Path):
             handle.close()
 
 
+def running_codex_processes() -> list[str]:
+    if os.name == "nt":
+        try:
+            result = subprocess.run(
+                ["tasklist", "/FI", "IMAGENAME eq codex.exe", "/FO", "CSV", "/NH"],
+                capture_output=True,
+                text=True,
+            )
+        except OSError:
+            return []
+        processes = []
+        for line in result.stdout.splitlines():
+            if not line.strip():
+                continue
+            fields = next(csv.reader([line]))
+            if len(fields) >= 2 and fields[0].lower() == "codex.exe":
+                processes.append(f"codex.exe (pid {fields[1]})")
+        return processes
+    try:
+        result = subprocess.run(
+            ["pgrep", "-x", "codex"], capture_output=True, text=True
+        )
+    except OSError:
+        result = None
+    if result is not None and result.returncode == 0:
+        return [f"pid {pid}" for pid in result.stdout.split()]
+    if sys.platform.startswith("linux"):
+        pids = []
+        proc = Path("/proc")
+        if proc.is_dir():
+            for entry in proc.iterdir():
+                if not entry.name.isdigit():
+                    continue
+                try:
+                    name = (entry / "comm").read_text(encoding="utf-8").strip()
+                except OSError:
+                    continue
+                if name == "codex":
+                    pids.append(entry.name)
+        return [f"pid {pid}" for pid in pids]
+    return []
+
+
+def assert_no_running_codex() -> None:
+    if os.environ.get("CODEX_API_SKIP_PROCESS_CHECK"):
+        return
+    processes = running_codex_processes()
+    if processes:
+        raise HistoryError(
+            "Codex is still running ("
+            + "; ".join(processes)
+            + "); fully quit Codex and its VS Code extension before migrating history"
+        )
+
+
+def assert_session_files_available(paths: list[Path]) -> None:
+    if os.name != "nt":
+        return
+    import ctypes
+    from ctypes import wintypes
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.CreateFileW.argtypes = [
+        wintypes.LPCWSTR,
+        wintypes.DWORD,
+        wintypes.DWORD,
+        ctypes.c_void_p,
+        wintypes.DWORD,
+        wintypes.DWORD,
+        wintypes.HANDLE,
+    ]
+    kernel32.CreateFileW.restype = wintypes.HANDLE
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    generic_read = 0x80000000
+    generic_write = 0x40000000
+    open_existing = 3
+    invalid_handle = ctypes.c_void_p(-1).value
+    for path in paths:
+        handle = kernel32.CreateFileW(
+            str(path),
+            generic_read | generic_write,
+            0,
+            None,
+            open_existing,
+            0,
+            None,
+        )
+        if handle is None or handle == invalid_handle:
+            raise HistoryError(
+                f"session file is in use by another process: {path}; "
+                "fully close Codex (and its VS Code extension) before migrating history"
+            )
+        kernel32.CloseHandle(handle)
+
+
 def apply_history_changes(
     codex_dir: Path,
     state_db: Path,
@@ -756,6 +942,11 @@ def apply_history_changes(
 ) -> str | None:
     if not session_changes and not database_changes:
         return None
+
+    assert_no_running_codex()
+    assert_session_files_available(
+        [codex_dir / Path(change["path"]) for change in session_changes]
+    )
 
     backup_id = new_backup_id()
     manifest_path = backup_path(codex_dir, backup_id)
@@ -785,24 +976,43 @@ def apply_history_changes(
     database_committed = False
     try:
         validate_state_db(connection, state_db)
+        columns = {row[1] for row in connection.execute("PRAGMA table_info(threads)")}
         connection.execute("BEGIN IMMEDIATE")
         write_manifest(manifest_path, manifest)
         for change in session_changes:
             path = codex_dir / Path(change["path"])
-            set_session_provider(
-                path,
-                expected_provider=change["current_provider"],
-                target_provider=change["target_provider"],
-            )
+            if operation == "sync":
+                sync_session(
+                    path,
+                    expected_provider=change["current_provider"],
+                    target_provider=change["target_provider"],
+                    target_model=change.get("target_model"),
+                    target_effort=change.get("target_effort"),
+                )
+            else:
+                set_session_provider(
+                    path,
+                    expected_provider=change["current_provider"],
+                    target_provider=change["target_provider"],
+                )
             changed_sessions.append(change)
         for change in database_changes:
+            assignments = ["model_provider = ?"]
+            parameters: list[object] = [change["target_provider"]]
+            if operation == "sync":
+                target_model = change.get("target_model")
+                if "model" in columns and isinstance(target_model, str):
+                    assignments.append("model = ?")
+                    parameters.append(target_model)
+                target_effort = change.get("target_effort")
+                if "reasoning_effort" in columns and isinstance(target_effort, str):
+                    assignments.append("reasoning_effort = ?")
+                    parameters.append(target_effort)
+            parameters.extend([change["id"], change["current_provider"]])
             cursor = connection.execute(
-                "UPDATE threads SET model_provider = ? WHERE id = ? AND model_provider = ?",
-                (
-                    change["target_provider"],
-                    change["id"],
-                    change["current_provider"],
-                ),
+                f"UPDATE threads SET {', '.join(assignments)} "
+                "WHERE id = ? AND model_provider = ?",
+                parameters,
             )
             if cursor.rowcount != 1:
                 raise HistoryError(
@@ -858,7 +1068,16 @@ def read_database_providers(state_db: Path) -> dict[str, str]:
     return providers
 
 
-def sync_history(codex_dir: Path, target_provider: str, *, dry_run: bool) -> None:
+def sync_history(
+    codex_dir: Path,
+    target_provider: str,
+    *,
+    target_model: str | None = None,
+    target_effort: str | None = None,
+    dry_run: bool,
+) -> None:
+    if not dry_run:
+        assert_no_running_codex()
     state_db = find_state_db(codex_dir)
     sessions = collect_sessions(codex_dir)
     database_providers = read_database_providers(state_db)
@@ -868,6 +1087,8 @@ def sync_history(codex_dir: Path, target_provider: str, *, dry_run: bool) -> Non
             "path": session["path"],
             "current_provider": session["provider"],
             "target_provider": target_provider,
+            "target_model": target_model,
+            "target_effort": target_effort,
         }
         for session in sessions
         if session["provider"] != target_provider
@@ -877,14 +1098,17 @@ def sync_history(codex_dir: Path, target_provider: str, *, dry_run: bool) -> Non
             "id": thread_id,
             "current_provider": provider,
             "target_provider": target_provider,
+            "target_model": target_model,
+            "target_effort": target_effort,
         }
         for thread_id, provider in database_providers.items()
         if provider != target_provider
     ]
     action = "would update" if dry_run else "updating"
+    model_note = f", model {target_model}" if target_model else ""
     print(
         f"{action}: {len(session_changes)} session files and "
-        f"{len(database_changes)} database threads -> {target_provider}"
+        f"{len(database_changes)} database threads -> {target_provider}{model_note}"
     )
     if dry_run or (not session_changes and not database_changes):
         if not session_changes and not database_changes:
@@ -904,6 +1128,8 @@ def sync_history(codex_dir: Path, target_provider: str, *, dry_run: bool) -> Non
 
 
 def restore_history(codex_dir: Path, backup_id: str, *, dry_run: bool) -> None:
+    if not dry_run:
+        assert_no_running_codex()
     manifest = load_manifest(codex_dir, backup_id)
     state_db = find_state_db(codex_dir)
     sessions = collect_sessions(codex_dir)
@@ -1073,6 +1299,15 @@ def main(argv: list[str]) -> int:
         if isinstance(features, dict):
             managed_feature_keys.update(features)
 
+    def target_settings(provider_name: str) -> tuple[str | None, str | None]:
+        profile = provider_models.get(provider_name, {})
+        model = profile.get("model")
+        effort = profile.get("model_reasoning_effort")
+        return (
+            model if isinstance(model, str) else None,
+            effort if isinstance(effort, str) else None,
+        )
+
     try:
         if args.list:
             auth_list = load_json(auth_list_path, required=True)
@@ -1171,7 +1406,14 @@ def main(argv: list[str]) -> int:
                 sync_target = args.sync_history or args.switch
                 if sync_target != args.switch:
                     fail("--switch and --sync-history must use the same provider")
-                sync_history(codex_dir, sync_target, dry_run=args.dry_run)
+                target_model, target_effort = target_settings(sync_target)
+                sync_history(
+                    codex_dir,
+                    sync_target,
+                    target_model=target_model,
+                    target_effort=target_effort,
+                    dry_run=args.dry_run,
+                )
                 if args.dry_run:
                     print(f"would switch to {args.switch}")
                     return 0
@@ -1189,7 +1431,14 @@ def main(argv: list[str]) -> int:
         if target_provider not in providers:
             available = ", ".join(providers.keys())
             fail(f"unknown provider '{target_provider}'. available: {available}")
-        sync_history(codex_dir, target_provider, dry_run=args.dry_run)
+        target_model, target_effort = target_settings(target_provider)
+        sync_history(
+            codex_dir,
+            target_provider,
+            target_model=target_model,
+            target_effort=target_effort,
+            dry_run=args.dry_run,
+        )
         return 0
     except HistoryError as exc:
         fail(str(exc))

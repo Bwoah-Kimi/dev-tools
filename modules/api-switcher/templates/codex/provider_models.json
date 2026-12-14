@@ -6,6 +6,7 @@
   "kimi": {
     "model": "kimi-k3.1-pro",
     "model_context_window": 1048576,
+    "model_reasoning_effort": "high",
     "auth": "env_key",
     "env_key": "KIMI_API_KEY",
     "model_catalog": "kimi.models.json"

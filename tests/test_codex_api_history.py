@@ -115,6 +115,7 @@ class CodexApiHistoryTest(unittest.TestCase):
     def run_api(self, *arguments: str) -> subprocess.CompletedProcess:
         environment = os.environ.copy()
         environment["CODEX_HOME"] = str(self.codex_home)
+        environment["CODEX_API_SKIP_PROCESS_CHECK"] = "1"
         # Run codex_api with the test runner's own interpreter: CreateProcess
         # cannot execute a shebang script directly on Windows (WinError 193),
         # and sys.executable is guaranteed to satisfy the script's Python
