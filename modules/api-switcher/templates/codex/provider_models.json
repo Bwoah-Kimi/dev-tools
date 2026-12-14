@@ -5,11 +5,24 @@
   },
   "kimi": {
     "model": "kimi-k3.1-pro",
-    "model_context_window": 1048576
+    "model_context_window": 1048576,
+    "auth": "env_key",
+    "env_key": "KIMI_API_KEY",
+    "model_catalog": "kimi.models.json"
   },
   "deepseek": {
     "model": "deepseek-flash",
-    "model_context_window": 1048576,
-    "model_reasoning_effort": "high"
+    "model_reasoning_effort": "high",
+    "auth": "bearer_token",
+    "top_level": {
+      "preferred_auth_method": "apikey",
+      "forced_login_method": "api",
+      "show_raw_agent_reasoning": true,
+      "suppress_unstable_features_warning": true
+    },
+    "model_catalog": "deepseek.models.json",
+    "features": {
+      "standalone_web_search": true
+    }
   }
 }

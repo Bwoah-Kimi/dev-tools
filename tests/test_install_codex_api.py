@@ -60,7 +60,14 @@ class InstallCodexApiTest(unittest.TestCase):
             self.assertEqual(provider_models["kimi"]["model"], "kimi-k3.1-pro")
             self.assertEqual(provider_models["kimi"]["model_context_window"], 1048576)
             self.assertEqual(provider_models["deepseek"]["model"], "deepseek-flash")
-            self.assertEqual(provider_models["deepseek"]["model_context_window"], 1048576)
+            self.assertEqual(provider_models["deepseek"]["auth"], "bearer_token")
+            self.assertEqual(provider_models["deepseek"]["model_catalog"], "deepseek.models.json")
+            self.assertTrue(
+                (home / ".codex" / "model-catalogs" / "deepseek.models.json").exists()
+            )
+            self.assertTrue(
+                (home / ".codex" / "model-catalogs" / "kimi.models.json").exists()
+            )
             config = (home / ".codex" / "config.toml").read_text(encoding="utf-8")
             self.assertIn('model_provider = "micu"', config)
             self.assertIn('[projects."/tmp/project"]', config)

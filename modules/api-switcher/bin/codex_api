@@ -222,6 +222,18 @@ def replace_model_provider(config_text: str, provider: str) -> str:
 MODEL_FIELDS = ("model", "model_context_window", "model_reasoning_effort")
 
 
+PROFILE_KEYS = set(MODEL_FIELDS) | {
+    "auth",
+    "env_key",
+    "top_level",
+    "model_catalog",
+    "features",
+}
+AUTH_MODES = {"openai", "bearer_token", "env_key"}
+TOML_KEY_RE = re.compile(r"^[A-Za-z0-9_-]+$")
+CATALOG_KEY = "model_catalog_json"
+
+
 def load_provider_models(path: Path) -> dict[str, dict[str, object]]:
     data = load_json(path, required=False)
     models: dict[str, dict[str, object]] = {}
@@ -232,9 +244,9 @@ def load_provider_models(path: Path) -> dict[str, dict[str, object]]:
             fail(f"provider '{provider_name}' must map to an object in {path}")
         normalized: dict[str, object] = {}
         for key, value in spec.items():
-            if key not in MODEL_FIELDS:
+            if key not in PROFILE_KEYS:
                 fail(
-                    f"provider '{provider_name}' has unsupported model field "
+                    f"provider '{provider_name}' has unsupported field "
                     f"'{key}' in {path}"
                 )
             if key == "model_context_window":
@@ -243,9 +255,55 @@ def load_provider_models(path: Path) -> dict[str, dict[str, object]]:
                         f"provider '{provider_name}' has an invalid "
                         f"model_context_window in {path}"
                     )
-            elif not isinstance(value, str) or not value:
-                fail(f"provider '{provider_name}' has an invalid {key} in {path}")
+            elif key == "auth":
+                if value not in AUTH_MODES:
+                    fail(f"provider '{provider_name}' has an invalid auth in {path}")
+            elif key in {
+                "model",
+                "model_reasoning_effort",
+                "model_catalog",
+                "env_key",
+            }:
+                if not isinstance(value, str) or not value:
+                    fail(f"provider '{provider_name}' has an invalid {key} in {path}")
+            elif key in {"top_level", "features"}:
+                if not isinstance(value, dict):
+                    fail(f"provider '{provider_name}' has an invalid {key} in {path}")
+                cleaned: dict[str, object] = {}
+                for option_name, option_value in value.items():
+                    if not isinstance(option_name, str) or not TOML_KEY_RE.match(
+                        option_name
+                    ):
+                        fail(
+                            f"provider '{provider_name}' has an invalid {key} name "
+                            f"in {path}"
+                        )
+                    if key == "features":
+                        if not isinstance(option_value, bool):
+                            fail(
+                                f"provider '{provider_name}' feature "
+                                f"'{option_name}' must be a boolean in {path}"
+                            )
+                    elif (
+                        isinstance(option_value, bool)
+                        or isinstance(option_value, int)
+                        or isinstance(option_value, str)
+                    ):
+                        pass
+                    else:
+                        fail(
+                            f"provider '{provider_name}' top_level "
+                            f"'{option_name}' has an unsupported value in {path}"
+                        )
+                    cleaned[option_name] = option_value
+                normalized[key] = cleaned
+                continue
             normalized[key] = value
+        if normalized.get("auth") == "env_key" and not normalized.get("env_key"):
+            fail(
+                f"provider '{provider_name}' must set env_key when auth is "
+                f"env_key in {path}"
+            )
         models[provider_name] = normalized
     return models
 
@@ -259,32 +317,158 @@ def render_toml_value(value: object) -> str:
 
 
 def set_top_level_value(config_text: str, key: str, value: object) -> str:
-    pattern = re.compile(rf'(?m)^{key}\s*=\s*(?:"[^"]*"|\d+)[ \t]*$')
-    updated, count = pattern.subn(f"{key} = {render_toml_value(value)}", config_text, count=1)
+    pattern = re.compile(rf'(?m)^{key}\s*=\s*(?:"[^"]*"|true|false|\d+)[ \t]*$')
+    rendered = f"{key} = {render_toml_value(value)}"
+    updated, count = pattern.subn(lambda _: rendered, config_text, count=1)
     if count:
         return updated
     anchor = re.search(r'(?m)^model_provider\s*=\s*"[^"]*"\s*$', config_text)
     if not anchor:
         fail("could not locate top-level model_provider in config.toml")
     insert_at = anchor.end()
-    return config_text[:insert_at] + f"\n{key} = {render_toml_value(value)}" + config_text[insert_at:]
+    return config_text[:insert_at] + f"\n{rendered}" + config_text[insert_at:]
 
 
 def remove_top_level_value(config_text: str, key: str) -> str:
-    pattern = re.compile(rf'(?m)^{key}\s*=\s*(?:"[^"]*"|\d+)[ \t]*\n?')
+    pattern = re.compile(rf'(?m)^{key}\s*=\s*(?:"[^"]*"|true|false|\d+)[ \t]*\n?')
     return pattern.sub("", config_text, count=1)
 
 
-def apply_provider_model(
-    config_text: str, spec: dict[str, object]
+def find_section(lines: list[str], header: str) -> tuple[int, int] | None:
+    for index, line in enumerate(lines):
+        if line.strip() != header:
+            continue
+        for end in range(index + 1, len(lines)):
+            if lines[end].strip().startswith("["):
+                return index, end
+        return index, len(lines)
+    return None
+
+
+def drop_section_keys(lines: list[str], header: str, keys: list[str]) -> list[str]:
+    bounds = find_section(lines, header)
+    if bounds is None:
+        return lines
+    start, end = bounds
+    pattern = re.compile(
+        r"^(?:" + "|".join(re.escape(key) for key in keys) + r")\s*="
+    )
+    return [
+        line
+        for index, line in enumerate(lines)
+        if not (start < index < end and pattern.match(line.strip()))
+    ]
+
+
+def section_has_key(lines: list[str], header: str, key: str) -> bool:
+    bounds = find_section(lines, header)
+    if bounds is None:
+        return False
+    start, end = bounds
+    pattern = re.compile(rf"^{re.escape(key)}\s*=")
+    return any(pattern.match(lines[index].strip()) for index in range(start + 1, end))
+
+
+def add_section_line(lines: list[str], header: str, new_line: str) -> list[str]:
+    bounds = find_section(lines, header)
+    if bounds is None:
+        return lines + ["", header, new_line]
+    start, end = bounds
+    insert_at = end
+    while insert_at > start + 1 and not lines[insert_at - 1].strip():
+        insert_at -= 1
+    return lines[:insert_at] + [new_line] + lines[insert_at:]
+
+
+def read_user_env(name: str) -> str | None:
+    if os.name != "nt":
+        return None
+    import winreg
+
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment") as key:
+            value, _ = winreg.QueryValueEx(key, name)
+    except OSError:
+        return None
+    return value if isinstance(value, str) else None
+
+
+def env_key_value(name: str) -> str | None:
+    value = os.environ.get(name)
+    if value:
+        return value
+    stored = read_user_env(name)
+    return stored or None
+
+
+def apply_provider_profile(
+    config_text: str,
+    *,
+    provider: str,
+    spec: dict[str, object],
+    token: str | None,
+    codex_dir: Path,
+    managed_top_keys: set[str],
+    managed_feature_keys: set[str],
 ) -> str:
-    updated = config_text
+    lines = config_text.splitlines()
+    lines = [
+        line
+        for line in lines
+        if not line.strip().startswith(("experimental_bearer_token", "env_key"))
+    ]
+    header = f"[model_providers.{provider}]"
+    if find_section(lines, header) is None:
+        fail(f"missing provider section {header} in config.toml")
+
+    auth_mode = spec.get("auth", "openai")
+    lines = drop_section_keys(
+        lines, header, ["requires_openai_auth", "env_key", "experimental_bearer_token"]
+    )
+    if auth_mode == "bearer_token":
+        if not isinstance(token, str) or not token:
+            fail(f"missing API key for provider '{provider}' in auth_list.json")
+        lines = add_section_line(
+            lines, header, f"experimental_bearer_token = {json.dumps(token)}"
+        )
+    elif auth_mode == "env_key":
+        env_name = spec.get("env_key")
+        if not isinstance(env_name, str) or not env_name:
+            fail(f"provider '{provider}' is missing env_key in provider_models.json")
+        lines = add_section_line(lines, header, f'env_key = "{env_name}"')
+    elif not section_has_key(lines, header, "requires_openai_auth"):
+        lines = add_section_line(lines, header, "requires_openai_auth = true")
+
+    features = spec.get("features")
+    feature_values = features if isinstance(features, dict) else {}
+    for key in managed_feature_keys:
+        lines = drop_section_keys(lines, "[features]", [key])
+        if feature_values.get(key):
+            lines = add_section_line(lines, "[features]", f"{key} = true")
+
+    updated = "\n".join(lines)
+    if config_text.endswith("\n"):
+        updated += "\n"
+
+    values: dict[str, object] = {}
     for field in MODEL_FIELDS:
-        if field not in spec:
-            updated = remove_top_level_value(updated, field)
-    for field in reversed(MODEL_FIELDS):
         if field in spec:
-            updated = set_top_level_value(updated, field, spec[field])
+            values[field] = spec[field]
+    top_level = spec.get("top_level")
+    if isinstance(top_level, dict):
+        values.update(top_level)
+    catalog = spec.get("model_catalog")
+    if isinstance(catalog, str):
+        catalog_path = codex_dir / "model-catalogs" / catalog
+        if not catalog_path.exists():
+            fail(f"missing model catalog for provider '{provider}': {catalog_path}")
+        values[CATALOG_KEY] = catalog_path.as_posix()
+
+    for key in managed_top_keys:
+        if key in values:
+            updated = set_top_level_value(updated, key, values[key])
+        else:
+            updated = remove_top_level_value(updated, key)
     return updated
 
 
@@ -879,6 +1063,15 @@ def main(argv: list[str]) -> int:
     if not isinstance(active_provider, str) or not active_provider:
         fail(f"missing model_provider in {config_path}")
     provider_models = load_provider_models(models_path)
+    managed_top_keys = set(MODEL_FIELDS) | {CATALOG_KEY}
+    managed_feature_keys: set[str] = set()
+    for spec in provider_models.values():
+        top_level = spec.get("top_level")
+        if isinstance(top_level, dict):
+            managed_top_keys.update(top_level)
+        features = spec.get("features")
+        if isinstance(features, dict):
+            managed_feature_keys.update(features)
 
     try:
         if args.list:
@@ -900,17 +1093,30 @@ def main(argv: list[str]) -> int:
             stored_key = auth_list.get(active_provider)
             active_key = auth.get("OPENAI_API_KEY")
             print(f"provider: {active_provider}")
-            print(
-                f"stored key: {'yes' if isinstance(stored_key, str) and stored_key else 'no'}"
-            )
-            if not isinstance(stored_key, str) or not stored_key:
-                print("auth: no stored key")
-            elif active_key == stored_key:
-                print("auth: in sync")
-            elif active_key:
-                print("auth: out of sync")
+            spec = provider_models.get(active_provider, {})
+            if spec.get("auth") == "env_key":
+                env_name = spec.get("env_key")
+                current = env_key_value(env_name)
+                if not current:
+                    state = "missing"
+                elif isinstance(stored_key, str) and current != stored_key:
+                    state = "mismatch"
+                else:
+                    state = "set"
+                print(f"env {env_name}: {state}")
             else:
-                print("auth: missing")
+                print(
+                    f"stored key: "
+                    f"{'yes' if isinstance(stored_key, str) and stored_key else 'no'}"
+                )
+                if not isinstance(stored_key, str) or not stored_key:
+                    print("auth: no stored key")
+                elif active_key == stored_key:
+                    print("auth: in sync")
+                elif active_key:
+                    print("auth: out of sync")
+                else:
+                    print("auth: missing")
             print(f"model: {top_level_value(config_text, 'model') or '-'}")
             context_window = top_level_value(config_text, "model_context_window")
             if context_window is not None:
@@ -936,12 +1142,31 @@ def main(argv: list[str]) -> int:
             spec = provider_models.get(args.switch)
             if spec is None:
                 eprint(
-                    f"warning: no model mapping for '{args.switch}' in {models_path};"
-                    " leaving model fields unchanged"
+                    f"warning: no profile for '{args.switch}' in {models_path};"
+                    " clearing provider-specific settings"
                 )
-                switch_text = config_text
-            else:
-                switch_text = apply_provider_model(config_text, spec)
+                spec = {}
+            if spec.get("auth") == "env_key":
+                env_name = spec.get("env_key")
+                if not isinstance(env_name, str) or not env_name:
+                    fail(f"provider '{args.switch}' is missing env_key")
+                if not env_key_value(env_name):
+                    fail(
+                        f"environment variable {env_name} is not set; set it once "
+                        f"and fully restart Codex before switching to "
+                        f"'{args.switch}'"
+                    )
+            auth_list = load_json(auth_list_path, required=True)
+            stored = auth_list.get(args.switch)
+            switch_text = apply_provider_profile(
+                config_text,
+                provider=args.switch,
+                spec=spec,
+                token=stored if isinstance(stored, str) else None,
+                codex_dir=codex_dir,
+                managed_top_keys=managed_top_keys,
+                managed_feature_keys=managed_feature_keys,
+            )
             if args.sync_history is not None:
                 sync_target = args.sync_history or args.switch
                 if sync_target != args.switch:

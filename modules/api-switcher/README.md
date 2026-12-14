@@ -121,27 +121,63 @@ environment variable); they are decompressed, rewritten, and recompressed
 atomically. Unsupported session formats still stop without making a best-effort
 partial conversion.
 
-## Provider model mapping
+## Provider profiles
 
-Codex keeps the model and its context window in top-level `config.toml` fields,
-so a provider switch also has to change them. `~/.codex/provider_models.json`
-maps each provider to the fields it needs:
+Codex keeps the model, its context window, and the authentication mode in
+`config.toml`, and different providers need different combinations. A provider
+profile in `~/.codex/provider_models.json` describes all of it:
 
 ```json
 {
   "PACIFIC-Lab": { "model": "gpt-6.2-sol", "model_reasoning_effort": "xhigh" },
-  "kimi": { "model": "kimi-k3.1-pro", "model_context_window": 1048576 }
+  "kimi": {
+    "model": "kimi-k3.1-pro",
+    "model_context_window": 1048576,
+    "auth": "env_key",
+    "env_key": "KIMI_API_KEY"
+  },
+  "deepseek": {
+    "model": "deepseek-flash",
+    "model_reasoning_effort": "high",
+    "auth": "bearer_token",
+    "top_level": {
+      "preferred_auth_method": "apikey",
+      "forced_login_method": "api",
+      "show_raw_agent_reasoning": true,
+      "suppress_unstable_features_warning": true
+    },
+    "model_catalog": "deepseek.models.json",
+    "features": { "standalone_web_search": true }
+  }
 }
 ```
 
-On `--switch`, `model`, `model_context_window`, and `model_reasoning_effort`
-are set from the entry, and fields the entry omits are removed so the previous
-provider's values do not leak into the next one. Providers without an entry
-are left untouched and print a warning. `codex_api -l` shows the configured
-model, and `codex_api -c` shows the active model and context window.
+- `auth` is `openai` (default) for providers that read the key from
+  `auth.json`, `bearer_token` for providers that need the key inside their
+  `[model_providers.<name>]` section as `experimental_bearer_token`, or
+  `env_key` for providers that read the key from an environment variable.
+  With `env_key`, `env_key` names that variable; set it once yourself (for
+  example `setx KIMI_API_KEY "<key>"` on Windows or an `export` in your shell
+  profile) and restart Codex. The switcher only checks that the variable exists
+  and fails with a hint when it is missing, because a child process cannot
+  persist an environment variable.
+- `top_level` sets extra top-level keys while the provider is active.
+- `model_catalog` points at a file under `~/.codex/model-catalogs/` and is
+  exposed as `model_catalog_json`.
+- `features` toggles keys under `[features]`.
+
+On `--switch`, the target profile is applied and every profile-managed key is
+removed first, so the previous provider's model, context window, auth mode,
+token or `env_key` line, catalog, and feature flags never leak into the next
+provider. Providers without a profile are switched with all profile-managed
+settings cleared and a warning. `codex_api -l` shows the configured model, and
+`codex_api -c` shows the active model, context window, and `env_key` state.
 
 The installer merges the template into the local file without overwriting
-existing entries, so provider-specific values can be edited locally.
+existing entries, copies the bundled catalogs into `~/.codex/model-catalogs/`,
+and preserves the active provider. Re-running the installer while a
+`bearer_token` provider is active drops its token, so run `codex_api --switch`
+again afterwards.
 
 ## Manual follow-up
 

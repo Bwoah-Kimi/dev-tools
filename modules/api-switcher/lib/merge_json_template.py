@@ -4,9 +4,11 @@ from __future__ import annotations
 
 Keys present in the target are kept as-is (existing values, including real API
 keys, are never overwritten). Keys present in the template but missing from the
-target are added with their template values (typically placeholders).
+target are added with their template values (typically placeholders). With
+``--deep``, nested objects are filled in recursively, which lets a template add
+new fields to an existing provider entry without replacing its values.
 
-Usage: merge_json_template.py <target> <template>
+Usage: merge_json_template.py [--deep] <target> <template>
 """
 import json
 import sys
@@ -18,9 +20,21 @@ def fail(message: str) -> None:
     raise SystemExit(1)
 
 
+def fill_missing(target: dict, template: dict) -> None:
+    for key, value in template.items():
+        if key not in target:
+            target[key] = value
+        elif isinstance(target[key], dict) and isinstance(value, dict):
+            fill_missing(target[key], value)
+
+
 def main(argv: list[str]) -> int:
+    deep = False
+    if argv and argv[0] == "--deep":
+        deep = True
+        argv = argv[1:]
     if len(argv) != 2:
-        fail("usage: merge_json_template.py <target> <template>")
+        fail("usage: merge_json_template.py [--deep] <target> <template>")
 
     target_path = Path(argv[0])
     template_path = Path(argv[1])
@@ -40,9 +54,12 @@ def main(argv: list[str]) -> int:
             fail(f"failed to read {target_path}: {exc}")
         if not isinstance(existing, dict):
             fail(f"expected JSON object in {target_path}")
-        for key, value in template.items():
-            if key not in existing:
-                existing[key] = value
+        if deep:
+            fill_missing(existing, template)
+        else:
+            for key, value in template.items():
+                if key not in existing:
+                    existing[key] = value
         result = existing
     else:
         result = template

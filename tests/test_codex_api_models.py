@@ -115,15 +115,15 @@ class CodexApiModelSwitchTest(unittest.TestCase):
         self.assertIn("kimi  key: yes  model: kimi-k3.1-pro", result.stdout)
         self.assertIn("unmapped  key: yes  model: -", result.stdout)
 
-    def test_switch_without_mapping_warns_and_leaves_model(self):
+    def test_switch_without_profile_warns_and_clears_model(self):
         result = self.run_api("--switch", "unmapped")
 
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("no model mapping", result.stderr)
+        self.assertIn("no profile", result.stderr)
         config = self.config_text()
         self.assertIn('model_provider = "unmapped"', config)
-        self.assertIn('model = "gpt-6.2-sol"', config)
-        self.assertIn('model_reasoning_effort = "xhigh"', config)
+        self.assertNotIn("model = ", config.replace("model_provider", ""))
+        self.assertNotIn("model_reasoning_effort", config)
 
 
 if __name__ == "__main__":
