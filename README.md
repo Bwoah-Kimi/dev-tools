@@ -13,7 +13,7 @@ The root of this repo is a catalog. Each substantial helper owns its implementat
 | [`modules/claude-mem`](modules/claude-mem/README.md) | Submodule-backed persistent memory compression for Claude Code sessions |
 | [`modules/zotero-bridge`](modules/zotero-bridge/README.md) | Codex skill and script for read-only Zotero Desktop collection manifests |
 | [`modules/llm-wiki-skill`](modules/llm-wiki-skill/README.md) | Submodule-backed long-term knowledge-base skill for Codex and other agents |
-| [`modules/eda-server`](modules/eda-server/README.md) | Submodule-backed shared lab skills for EDA server access, tmux-managed jobs, and tapeout archiving |
+| [`modules/eda-server`](modules/eda-server/README.md) | Submodule-backed shared lab skills for EDA server access, tmux-managed jobs, ASIC tapeout flow, and FPGA prototyping |
 | [`modules/rtl-coding-skills`](modules/rtl-coding-skills/README.md) | Submodule-backed Claude Code and Codex skills for project-aware RTL authoring and Verilator verification |
 | [`modules/ppt-master`](modules/ppt-master/README.md) | Submodule-backed Claude Code plugin for generating editable PPTX decks from PDF, DOCX, URL, and Markdown |
 | [`modules/openspec`](modules/openspec/README.md) | Submodule-backed OpenSpec CLI for spec-driven development workflows and project-level agent skills |
